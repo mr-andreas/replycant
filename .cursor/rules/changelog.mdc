@@ -59,6 +59,11 @@ Do not write `- iosapp: ...` or any other `component:` prefix.
   instead of adding another one.
 - Fold copy tweaks, UI polish, and bugs found while building the feature into
   that entry. Users never saw the intermediate states, so they are not fixes.
+- A Fixes entry is only for behavior that users received in a release. Before
+  adding one, find the commit that introduced the bug and compare it with the
+  latest release tag (`git describe --tags --abbrev=0`). If the bug is not in
+  any release, fold the fix into the feature's entry or leave the changelog
+  alone.
 - Keep a separate entry only when the change stands on its own: it changes
   behavior outside the new feature, or it matters to someone who never uses
   the feature.

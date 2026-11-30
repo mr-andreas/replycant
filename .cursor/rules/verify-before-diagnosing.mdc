@@ -1,0 +1,30 @@
+---
+description: Confirm a cause with evidence before proposing a fix
+alwaysApply: true
+---
+
+# Confirm the cause before planning a fix
+
+A diagnosis is a claim. Before you propose a fix, connect the mechanism
+to evidence. If you have no evidence, call it a hypothesis and say how
+to check it.
+
+Reading the code is enough when you can trace a deterministic path from
+the input to the observed symptom. A wrong condition, a missing case,
+or a wrong argument is that kind of path.
+
+When the mechanism depends on runtime state, reading the code only
+shows the cause is possible. Runtime state includes timing, ordering,
+simulator or device state, stored defaults, and network conditions.
+Confirm it with a log line, a state read, or a targeted run.
+
+- When several failures appear together, look for one shared cause
+  before diagnosing each failure on its own.
+- Before limiting a fix or a claim to one client, search for the code
+  the other clients share, such as `pkg/tailnetnode`.
+- When the same code fails locally and passes in CI, inspect the
+  environment before blaming timing: device-wide simulator preferences,
+  the keychain, and installed library or tailnet state.
+- Do not run `simctl spawn defaults write` for the app bundle id. That
+  file lives outside the app container, survives reinstall, and
+  `UserDefaults` falls back to it.

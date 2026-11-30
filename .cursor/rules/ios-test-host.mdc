@@ -1,0 +1,25 @@
+---
+description: iOS tests run on the simulator, which is not a Mac
+globs: iosapp/iosappTests/**/*.swift,iosapp/iosappUITests/**/*.swift,iosapp/*Package/Tests/**/*.swift
+alwaysApply: false
+---
+
+# iOS tests run on the device, not the Mac
+
+The test host is the simulator. It has no `/usr/bin/git` and no
+`Process`. Read git objects and history through libgit2.
+
+`NSData.decompressed` rejects the zlib wrapper libgit2 writes on loose
+objects. `COMPRESSION_ZLIB` is raw DEFLATE: strip the 2-byte zlib
+header and the 4-byte Adler-32 trailer before decoding.
+
+```swift
+// The wrapper is not a raw DEFLATE stream.
+compression_decode_buffer(
+    dst, dstCap, source, source.count, nil, COMPRESSION_ZLIB)
+
+// Header and checksum sit outside the DEFLATE payload.
+let payload = source.dropFirst(2).dropLast(4)
+compression_decode_buffer(
+    dst, dstCap, base, payload.count, nil, COMPRESSION_ZLIB)
+```

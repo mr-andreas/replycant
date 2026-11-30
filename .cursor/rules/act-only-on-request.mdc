@@ -1,0 +1,15 @@
+---
+description: Edit and commit only what the user explicitly asked for
+alwaysApply: true
+---
+
+# A question is not a go-ahead
+
+- "Can we fix this?", "Is this possible?", and "Why does this happen?"
+  get an answer and a proposed approach. Wait for an explicit request
+  before editing anything.
+- A request to investigate means diagnose and report. Do not edit
+  unless the user asked for the change.
+- A commit request covers only the work that exists when the user asks.
+  Later work in the same turn stays uncommitted until the user asks
+  for that commit too.
