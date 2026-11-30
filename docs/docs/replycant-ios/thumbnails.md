@@ -20,7 +20,7 @@ Three thumbnail variants are generated for each media item:
 |------|--------|----------|
 | 150×150 | Square crop | Timeline grid (3-column layout) |
 | 225×225 | Square crop | Retina displays, larger grids |
-| 1024 | Longest edge | Preview mode, detail views |
+| 1024 | Longest edge | Fullscreen on a metered connection |
 
 All thumbnails use JPEG format with 0.8 compression quality.
 

@@ -930,9 +930,10 @@ final class FullResolutionImageLoader: ObservableObject {
         self.timelineManager = timelineManager
     }
     
-    /// Fetches and decodes a full-resolution photo, preferring local
-    /// Photo Library bytes when enabled so fullscreen open can avoid LFS
-    /// latency on the capturing device.
+    /// Fetches and decodes the photo fullscreen should show. A copy in
+    /// the local Photo Library wins, because that read never uses the
+    /// network. On a metered path the largest stored thumbnail replaces
+    /// the original so a cellular open does not pull the full file.
     /// Shared between the per-page loader and the background preloader
     /// so both paths hit the same local/LFS fallback pipeline.
     static func loadOriginalImage(
@@ -949,12 +950,27 @@ final class FullResolutionImageLoader: ObservableObject {
             return localImage
         }
 
-        let mediaData = try await loadRemoteOriginalImageData(
-            for: item,
-            priority: priority,
-            repository: repository,
-            lfsClient: lfsClient
-        )
+        let mediaData: Data
+        switch fullscreenPhotoBytes(
+            isMetered: NetworkCostMonitor.shared.isMetered,
+            thumbnailSet: item.thumbnail
+        ) {
+        case .remoteOriginal:
+            mediaData = try await loadRemoteOriginalImageData(
+                for: item,
+                priority: priority,
+                repository: repository,
+                lfsClient: lfsClient
+            )
+        case .largestThumbnail(let entry):
+            mediaData = try await loadPreviewThumbnailData(
+                entry: entry,
+                for: item,
+                priority: priority,
+                repository: repository,
+                lfsClient: lfsClient
+            )
+        }
         guard let loadedImage = await decodeOriginalImage(mediaData) else {
             throw FullResolutionImageLoadError.decodeFailed
         }
@@ -989,6 +1005,31 @@ final class FullResolutionImageLoader: ObservableObject {
             repository: repository,
             lfsClient: lfsClient
         )
+    }
+
+    // Downloads the largest thumbnail through its own cache slot. The
+    // grid slot already holds the 225 JPEG, and reading that would show
+    // the crop instead of the preview.
+    private static func loadPreviewThumbnailData(
+        entry: ThumbnailSetManifest.Spec.Entry,
+        for item: TimelineItem,
+        priority: ImageLoadPriority,
+        repository: Repository,
+        lfsClient: GitLFS
+    ) async throws -> Data {
+        let deviceSpace = item.thumbnail?.metadata.deviceSpace
+            ?? item.original.metadata.deviceSpace
+        let thumbnailPath = "encryptionspaces/\(deviceSpace)/binary/media.replycant.com/v1alpha1/ThumbnailSet/\(shardName(entry.name))"
+        let data = try await ImageDiskCacheManager.shared.loadImageData(
+            kind: .preview,
+            priority: priority,
+            itemId: item.id,
+            lfsPath: thumbnailPath,
+            repository: repository,
+            lfsClient: lfsClient
+        )
+        try Task.checkCancellation()
+        return data
     }
 
     // Downloads the encrypted original and decrypts it. Callers that
@@ -1627,6 +1668,35 @@ func pickBestThumbnailEntry(
 ) -> ThumbnailSetManifest.Spec.Entry? {
     let sorted = thumbnailSet.spec.thumbnails.sorted { $0.width < $1.width }
     return sorted.first(where: { $0.width >= targetWidth }) ?? sorted.last
+}
+
+// The largest stored preview, measured by its longest edge. Width order
+// picks the 225 square over a tall 1024 thumbnail, which is the image
+// fullscreen should show when the original is too expensive to fetch.
+func largestThumbnailEntry(
+    in thumbnailSet: ThumbnailSetManifest?
+) -> ThumbnailSetManifest.Spec.Entry? {
+    thumbnailSet?.spec.thumbnails.max { lhs, rhs in
+        max(lhs.width, lhs.height) < max(rhs.width, rhs.height)
+    }
+}
+
+// What fullscreen downloads after a local Photo Library miss. A metered
+// path uses the largest thumbnail so cellular does not transfer the
+// original. With no thumbnail, the original is the only image to show.
+enum FullscreenPhotoBytes: Equatable {
+    case remoteOriginal
+    case largestThumbnail(ThumbnailSetManifest.Spec.Entry)
+}
+
+func fullscreenPhotoBytes(
+    isMetered: Bool,
+    thumbnailSet: ThumbnailSetManifest?
+) -> FullscreenPhotoBytes {
+    guard isMetered, let entry = largestThumbnailEntry(in: thumbnailSet) else {
+        return .remoteOriginal
+    }
+    return .largestThumbnail(entry)
 }
 
 // Turns cached thumbnail bytes into an image. A file that does not

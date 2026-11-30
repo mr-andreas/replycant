@@ -21,7 +21,10 @@ actor ImageDiskCacheManager {
     private var settingsObserver: NSObjectProtocol?
     private let scheduler: LFSRequestScheduler
 
-    enum Kind: Sendable { case thumbnail, original }
+    // Preview is the large thumbnail fullscreen shows on a metered path.
+    // It cannot share the grid thumbnail key, or that 225 JPEG is what
+    // fills the screen.
+    enum Kind: Sendable { case thumbnail, original, preview }
 
     /// Stats snapshot returned to the settings UI.
     struct CacheStats: Sendable {
@@ -212,6 +215,7 @@ actor ImageDiskCacheManager {
         switch kind {
         case .thumbnail: return "t/" + itemId
         case .original:  return "o/" + itemId
+        case .preview:   return "p/" + itemId
         }
     }
 
