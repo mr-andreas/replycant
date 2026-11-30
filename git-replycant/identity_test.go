@@ -142,7 +142,7 @@ func TestBuildPublicKeyQrPayload(t *testing.T) {
 		DeviceName:   "name",
 		DeviceUUID:   "uuid",
 	}
-	raw, err := gitcrypt.BuildPublicKeyQrPayload(identity, "cGFpcmluZy1zZWNyZXQ")
+	raw, err := gitcrypt.BuildPublicKeyQrPayload(identity, "cGFpcmluZy1zZWNyZXQ", "git-replycant Antes-MacBook-Pro.local")
 	require.NoError(t, err)
 
 	var payload map[string]string
@@ -151,10 +151,18 @@ func TestBuildPublicKeyQrPayload(t *testing.T) {
 		"pubkey":         "ssh",
 		"age_pubkey":     "age",
 		"name":           "name",
-		"display_name":   "name",
+		"display_name":   "git-replycant Antes-MacBook-Pro.local",
 		"uuid":           "uuid",
 		"pairing_secret": "cGFpcmluZy1zZWNyZXQ",
 	}, payload)
+
+	// A clone that has nothing friendlier than the slug still has to send
+	// a display name. The scanner treats a missing one as the slug.
+	blank, err := gitcrypt.BuildPublicKeyQrPayload(identity, "cGFpcmluZy1zZWNyZXQ", "  ")
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal([]byte(blank), &payload))
+	assert.Equal(t, "name", payload["name"])
+	assert.Equal(t, "name", payload["display_name"])
 }
 
 // TestEnsureFileExists validates path checks detect both missing files and directory misuse.
@@ -238,6 +246,6 @@ func TestBuildPublicKeyQrPayloadRequiresAPairingSecret(t *testing.T) {
 		DeviceName:   "name",
 		DeviceUUID:   "uuid",
 	}
-	_, err := gitcrypt.BuildPublicKeyQrPayload(identity, " \t")
+	_, err := gitcrypt.BuildPublicKeyQrPayload(identity, " \t", "shown")
 	require.Error(t, err)
 }

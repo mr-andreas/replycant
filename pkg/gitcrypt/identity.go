@@ -132,25 +132,30 @@ func LoadLocalIdentity(repoRoot string) (LocalIdentity, error) {
 }
 
 // BuildPublicKeyQrPayload encodes the request a new device shows to an
-// already-authorized one. display_name repeats the slug: the CLI does
-// not keep a separate unsanitized name, and the scanner treats a
-// missing field as the slug.
+// already-authorized one. displayName is the label Settings shows, so a
+// clone can keep the hostname's original spelling there while name stays
+// a DNS label. A blank display name repeats the slug, which is what the
+// scanner uses when the field is missing.
 //
 // The new device cannot reach the server yet, so it has no trust anchor to
 // name. Instead it carries a pairing secret: the scanner hands it to gitd,
 // which seals the device's join record under it. See pkg/pairing for why that
 // is safe. A blank secret is refused because no record could ever reach the
 // device.
-func BuildPublicKeyQrPayload(identity Identity, pairingSecret string) (string, error) {
+func BuildPublicKeyQrPayload(identity Identity, pairingSecret, displayName string) (string, error) {
 	secret := strings.TrimSpace(pairingSecret)
 	if secret == "" {
 		return "", errors.New("a device QR needs a pairing secret")
+	}
+	shown := strings.TrimSpace(displayName)
+	if shown == "" {
+		shown = identity.DeviceName
 	}
 	payload := map[string]string{
 		"pubkey":         identity.PublicKeySSH,
 		"age_pubkey":     identity.AgePublicKey,
 		"name":           identity.DeviceName,
-		"display_name":   identity.DeviceName,
+		"display_name":   shown,
 		"uuid":           identity.DeviceUUID,
 		"pairing_secret": secret,
 	}

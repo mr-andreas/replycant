@@ -15,6 +15,10 @@
 - Settings shows descriptive device and recovery key names
 - remove a linked device from Settings: it loses access immediately, and photos added afterwards are encrypted with a key it never receives
 
+#### git-replycant
+
+- a command-line clone names its key with this computer's hostname, and Settings shows `git-replycant` followed by that hostname
+
 ### Fixes
 
 #### iOS app

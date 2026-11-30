@@ -36,7 +36,7 @@ git-replycant clone my-library
 
 Optional arguments:
 
-- `--device-name` sets the name this machine uses on the tailnet
+- `--device-name` sets the name this machine uses on the tailnet. Without it, the key is `git-replycant-<hostname>` and Settings shows `git-replycant <hostname>`, including a suffix such as `.local`
 - `--discovery-url` defaults to `https://discovery.replycant.com`
 
 There is no server URL. gitd is always

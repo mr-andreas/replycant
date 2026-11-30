@@ -54,6 +54,97 @@ func TestNormalizeCloneOptions(t *testing.T) {
 	assert.Equal(t, "test", opts.DeviceName)
 }
 
+// TestCloneDeviceIdentity keeps two computers apart in the key file and on
+// the tailnet, while Settings still shows the hostname a person recognizes.
+func TestCloneDeviceIdentity(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		deviceName string
+		hostname   string
+		key        string
+		display    string
+	}{
+		{
+			name:     "local hostname",
+			hostname: "Antes-MacBook-Pro.local",
+			key:      "git-replycant-antes-macbook-pro",
+			display:  "git-replycant Antes-MacBook-Pro.local",
+		},
+		{
+			name:     "trimmed hostname",
+			hostname: "  Antes-MacBook-Pro.local\n",
+			key:      "git-replycant-antes-macbook-pro",
+			display:  "git-replycant Antes-MacBook-Pro.local",
+		},
+		{
+			name:     "fqdn",
+			hostname: "server.example.com",
+			key:      "git-replycant-server",
+			display:  "git-replycant server.example.com",
+		},
+		{
+			name:     "underscore in the first label",
+			hostname: "my_host.example.com",
+			key:      "git-replycant-my-host",
+			display:  "git-replycant my_host.example.com",
+		},
+		{
+			name:     "empty hostname",
+			hostname: "",
+			key:      defaultDeviceName,
+			display:  defaultDeviceName,
+		},
+		{
+			name:     "blank hostname",
+			hostname: "   ",
+			key:      defaultDeviceName,
+			display:  defaultDeviceName,
+		},
+		{
+			name:     "symbols only",
+			hostname: "@@@",
+			key:      defaultDeviceName,
+			display:  defaultDeviceName,
+		},
+		{
+			name:     "symbols before a suffix",
+			hostname: "!!!.local",
+			key:      defaultDeviceName,
+			display:  defaultDeviceName,
+		},
+		{
+			name:       "explicit device name",
+			deviceName: "  Office laptop  ",
+			hostname:   "ignored.local",
+			key:        "office-laptop",
+			display:    "Office laptop",
+		},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			key, display := cloneDeviceIdentity(tt.deviceName, tt.hostname)
+			assert.Equal(t, tt.key, key)
+			assert.Equal(t, tt.display, display)
+		})
+	}
+}
+
+// A tailnet hostname is one DNS label. A long computer name has to be cut
+// there, without leaving a trailing hyphen that DNS would reject.
+func TestCloneDeviceIdentityCapsKeyName(t *testing.T) {
+	t.Parallel()
+	hostname := strings.Repeat("a-", 40) + "a.local"
+	key, display := cloneDeviceIdentity("", hostname)
+	full := "git-replycant-" + strings.Repeat("a-", 40) + "a"
+	assert.Equal(t, strings.TrimRight(full[:63], "-"), key)
+	assert.LessOrEqual(t, len(key), 63)
+	assert.False(t, strings.HasSuffix(key, "-"))
+	assert.Equal(t, "git-replycant "+hostname, display)
+}
+
 // TestInferCloneDirectory validates destination inference compatibility with common git URL shapes.
 func TestInferCloneDirectory(t *testing.T) {
 	t.Parallel()

@@ -42,6 +42,9 @@ const (
 	defaultDiscoveryURL   = "https://discovery.replycant.com"
 	defaultQRAddr         = "127.0.0.1:0"
 	defaultCloneDirectory = "replycant"
+	// maxTailnetHostnameLen is the DNS label limit. The key name is also
+	// the tailnet hostname, so a longer computer name has to be cut here.
+	maxTailnetHostnameLen = 63
 )
 
 // CloneOptions captures CLI inputs required for tailnet pairing and clone setup.
@@ -91,6 +94,15 @@ func runClone(options CloneOptions, runtime cloneRuntime) error {
 	if err != nil {
 		return err
 	}
+	// The key name is chosen before the identity is written. A later
+	// clone of the same directory reuses that identity, so leaving it
+	// as git-replycant would make every computer look the same.
+	host, hostErr := os.Hostname()
+	if hostErr != nil {
+		host = ""
+	}
+	keyName, displayName := cloneDeviceIdentity(options.DeviceName, host)
+	options.DeviceName = keyName
 	if err := requireRemoteHelper(); err != nil {
 		return err
 	}
@@ -131,7 +143,7 @@ func runClone(options CloneOptions, runtime cloneRuntime) error {
 	if err != nil {
 		return err
 	}
-	qrPayload, err := gitcrypt.BuildPublicKeyQrPayload(local.Identity, secret.String())
+	qrPayload, err := gitcrypt.BuildPublicKeyQrPayload(local.Identity, secret.String(), displayName)
 	if err != nil {
 		return err
 	}
@@ -314,6 +326,55 @@ func WriteCAToRepoReplycantDir(caPEM string, replycantDir string) (string, error
 		return "", fmt.Errorf("failed to write repo-local CA file %s: %w", destPath, err)
 	}
 	return destPath, nil
+}
+
+// cloneDeviceIdentity splits the name a clone publishes. The key name
+// has to be a DNS label because it is also the tailnet hostname, so two
+// computers cannot both be git-replycant. The display name is what
+// Settings shows, and it keeps the hostname the operating system
+// reports, including a suffix such as .local.
+func cloneDeviceIdentity(deviceName, hostname string) (keyName, displayName string) {
+	deviceName = strings.TrimSpace(deviceName)
+	if deviceName != "" {
+		return sanitizeDeviceName(deviceName), deviceName
+	}
+	hostname = strings.TrimSpace(hostname)
+	slug := hostnameSlug(hostname)
+	if slug == "" {
+		return defaultDeviceName, defaultDeviceName
+	}
+	key := defaultDeviceName + "-" + slug
+	if len(key) > maxTailnetHostnameLen {
+		key = strings.TrimRight(key[:maxTailnetHostnameLen], "-")
+	}
+	if key == "" {
+		return defaultDeviceName, defaultDeviceName
+	}
+	return key, defaultDeviceName + " " + hostname
+}
+
+// hostnameSlug keeps the first DNS label in a form that can sit in a
+// tailnet hostname. A suffix such as .local stays out of the key name;
+// the display name keeps the hostname unchanged.
+func hostnameSlug(hostname string) string {
+	label, _, _ := strings.Cut(hostname, ".")
+	var b strings.Builder
+	prevDash := false
+	for _, ch := range strings.ToLower(label) {
+		letter := ch >= 'a' && ch <= 'z'
+		digit := ch >= '0' && ch <= '9'
+		if letter || digit {
+			b.WriteRune(ch)
+			prevDash = false
+			continue
+		}
+		if prevDash || b.Len() == 0 {
+			continue
+		}
+		b.WriteByte('-')
+		prevDash = true
+	}
+	return strings.TrimRight(b.String(), "-")
 }
 
 // NormalizeCloneOptions validates clone inputs before any repository is created.
