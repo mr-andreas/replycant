@@ -108,18 +108,39 @@ public enum EncryptedLFS {
         repository: Repository,
         lfsClient: GitLFS
     ) async throws -> Data {
+        let opened = try unwrapPointer(at: filePath, repository: repository)
+        let downloaded = try await lfsClient.downloadData(
+            oid: opened.pointer.oid,
+            size: opened.pointer.size
+        )
+        return try EncryptionUtils.decryptChunkedBinary(
+            ciphertext: downloaded,
+            dek: opened.dek
+        )
+    }
+
+    // Unwraps one pointer with the key set that owns its path. A space
+    // that published its own key set must not fall back to the library
+    // key, or playback would open the object with the wrong key.
+    // `ageIdentityLoader` is the device key by default. Tests pass the
+    // key that wrapped the fixture epoch.
+    public static func unwrapPointer(
+        at filePath: String,
+        repository: Repository,
+        ageIdentityLoader: @escaping () throws -> Curve25519.KeyAgreement.PrivateKey = {
+            try ClientIdentityManager.shared.agePrivateKey()
+        }
+    ) throws -> (pointer: EncryptedLFSPointer, dek: Data) {
         let pointerContent = try repository.readFile(at: filePath)
         let pointer = try EncryptedLFSPointer.parse(pointerContent)
-        let downloaded = try await lfsClient.downloadData(oid: pointer.oid, size: pointer.size)
-        let manager = KEKEpochManager(repository: repository)
-        let root: String
-        if let space = EncryptionLayout.space(from: filePath),
-           repository.fileExists(at: EncryptionLayout.spaceKeySetRoot(space) + "/current") {
-            root = EncryptionLayout.spaceKeySetRoot(space)
-        } else {
-            root = EncryptionLayout.globalRoot
-        }
-        let kek = try manager.loadKEK(epoch: pointer.kekEpoch, root: root)
+        let manager = KEKEpochManager(
+            repository: repository,
+            ageIdentityLoader: ageIdentityLoader
+        )
+        let kek = try manager.loadKEK(
+            epoch: pointer.kekEpoch,
+            root: keySetRoot(for: filePath, repository: repository)
+        )
         guard let wrappedDEKData = Data(base64Encoded: pointer.wrappedDEK) else {
             throw EncryptedLFSError.invalidEncryptionMetadata
         }
@@ -128,7 +149,17 @@ public enum EncryptedLFS {
             withKEK: kek,
             kekEpoch: pointer.kekEpoch
         )
-        return try EncryptionUtils.decryptChunkedBinary(ciphertext: downloaded, dek: dek)
+        return (pointer, dek)
+    }
+
+    // A space with encryption/current keeps its own key. Every other
+    // object uses the library key set.
+    private static func keySetRoot(for filePath: String, repository: Repository) -> String {
+        if let space = EncryptionLayout.space(from: filePath),
+           repository.fileExists(at: EncryptionLayout.spaceKeySetRoot(space) + "/current") {
+            return EncryptionLayout.spaceKeySetRoot(space)
+        }
+        return EncryptionLayout.globalRoot
     }
 }
 

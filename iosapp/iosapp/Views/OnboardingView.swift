@@ -681,46 +681,25 @@ struct OnboardingView: View {
         
         let repository = try Repository.create(at: repoPath)
         
-        // Step 5: Build key files and encryption bootstrap files.
+        // Step 5: Build the first member's key set and epoch files.
         updateProgress(55, message: "Preparing public key...")
         let shownName = UIDevice.current.name
         let deviceName = KeySet.metadataName(from: shownName)
         let publicKey = try ClientIdentityManager.shared.sshPublicKey(comment: deviceName)
         let agePublicKey = try ClientIdentityManager.shared.agePublicKey()
-        let epochs = KEKEpochManager(repository: repository)
-        let kekBootstrapFiles = try epochs.bootstrapFilesForFirstEpoch(
-            recipientAgePubkeys: [agePublicKey],
-            memberName: deviceName
-        )
-        guard let kek = epochs.cachedKEK(epoch: 1) else {
-            throw OnboardingError.repositoryError("Failed to prepare encryption keys")
-        }
-        let sealedName = try KeySet.encryptDisplayName(
-            kek: kek,
-            epoch: 1,
-            name: deviceName,
-            plaintext: shownName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? deviceName
-                : shownName
-        )
-        let keySet = KeySet(
-            apiVersion: KeySet.apiVersionValue,
-            kind: KeySet.kindValue,
-            metadata: .init(name: deviceName),
-            spec: .init(
+        let initialFiles = try LibraryMembership.firstMemberFiles(
+            epochs: KEKEpochManager(repository: repository),
+            member: LibraryMembership.NewMember(
+                name: deviceName,
                 type: KeySet.typeDevice,
                 mtlsPublicKey: publicKey,
                 agePublicKey: agePublicKey,
-                displayName: sealedName
+                shownName: shownName
             )
         )
-        
+
         // Step 6: Create initial commit.
         updateProgress(70, message: "Creating initial commit...")
-        var initialFiles: [(path: String, content: String)] = [
-            (path: KeySet.path(name: deviceName), content: try keySet.yaml())
-        ]
-        initialFiles.append(contentsOf: kekBootstrapFiles)
         let gitDB = try GitDBManager.shared.getGitDB()
         try await gitDB.commitFiles(
             message: "Initial commit: add device key for \(deviceName)",

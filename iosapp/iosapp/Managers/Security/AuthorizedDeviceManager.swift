@@ -79,14 +79,10 @@ final class AuthorizedDeviceManager: Sendable {
         guard !device.isCurrentDevice else {
             throw Error.cannotRevokeCurrentDevice
         }
-        let recipients = try remainingRecipientAgePubkeys(
+        return try LibraryMembership.removeMemberChange(
             repository: repository,
-            excluding: device.path
+            path: path
         )
-        let epochs = KEKEpochManager(repository: repository)
-        let epochFiles = try epochs.nextEpochFiles(recipientAgePubkeys: recipients)
-        let recipientsFile = try epochs.globalRecipientsFile(removing: stem(of: path))
-        return GitFileChange(files: [recipientsFile] + epochFiles, deletions: [device.path])
     }
 
     // Publishes a revocation only when this phone's copy matches the
@@ -160,18 +156,6 @@ final class AuthorizedDeviceManager: Sendable {
 
     private func stem(of path: String) -> String {
         ((path as NSString).lastPathComponent as NSString).deletingPathExtension
-    }
-
-    // Collects age recipients that should still decrypt, including
-    // recovery keys, and drops the device being removed.
-    private func remainingRecipientAgePubkeys(
-        repository: Repository,
-        excluding excludedPath: String?
-    ) throws -> [String] {
-        try KeySet.readAll(in: repository)
-            .filter { $0.path != excludedPath }
-            .map { $0.keySet.spec.agePublicKey.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
     }
 
     // The SSH key is what mTLS checks, so it is how this phone recognizes

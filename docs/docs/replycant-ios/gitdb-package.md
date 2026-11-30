@@ -94,4 +94,18 @@ same `gitdb/version` guard as every other write.
 Encrypted LFS objects use `EncryptedLFSPointer` so kek-epoch and wrapped-DEK
 metadata stay in GitDB. LibGit2 only transports opaque bytes.
 
+`EncryptedLFS.unwrapPointer` reads a pointer and unwraps its data key with
+the key set that owns the path. A space that published `encryption/current`
+uses that space's key. Video playback uses this, so a space with its own
+key set is not opened with the library key.
+
 After successful writes, sync updates database rows so reads converge on HEAD.
+
+## Library membership
+
+GitDB builds the files for adding or removing a library member. The app
+still chooses the name, decides who may join, and commits the result.
+
+- `LibraryMembership.firstMemberFiles` is the first commit: `gitdb/version`, epoch 1, the recipient list, and the first key set.
+- `addMemberChange` seals the display name, writes the key set, adds the member to `encryption/recipients.yaml`, and re-wraps every key set's epochs, including a space with its own key set.
+- `removeMemberChange` deletes the key set, drops the member from the recipient list, and starts the next epoch for the members who remain.

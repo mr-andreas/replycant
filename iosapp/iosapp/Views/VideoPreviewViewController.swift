@@ -370,8 +370,12 @@ final class VideoPreviewViewController: UIViewController, MediaPreviewControllab
             return
         }
 
-        let deviceSpace = thumbnailSet.metadata.deviceSpace
-        let thumbnailPath = "encryptionspaces/\(deviceSpace)/binary/media.replycant.com/v1alpha1/ThumbnailSet/\(shardName(thumbnail.name))"
+        let thumbnailPath = EncryptionLayout.binaryPath(
+            space: thumbnailSet.metadata.deviceSpace,
+            apiVersion: ThumbnailSetManifest.apiVersion,
+            kind: ThumbnailSetManifest.kind,
+            name: thumbnail.name
+        )
         posterLoadTask?.cancel()
         let itemID = item.id
         posterLoadTask = Task { [weak self] in

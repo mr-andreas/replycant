@@ -108,36 +108,17 @@ enum DeviceLinking {
         try await gitDB.durableCommit(
             message: "Add device key for \(name) (\(uuid))"
         ) { repository in
-            let epochs = KEKEpochManager(repository: repository)
-            let current = try epochs.loadCurrentKEK()
-            let sealed = try KeySet.encryptDisplayName(
-                kek: current.kek,
-                epoch: current.epoch,
-                name: metadataName,
-                plaintext: plaintext
-            )
-            let keySet = KeySet(
-                apiVersion: KeySet.apiVersionValue,
-                kind: KeySet.kindValue,
-                metadata: .init(name: metadataName),
-                spec: .init(
+            try LibraryMembership.addMemberChange(
+                repository: repository,
+                epochs: KEKEpochManager(repository: repository),
+                member: LibraryMembership.NewMember(
+                    name: metadataName,
                     type: KeySet.typeDevice,
                     mtlsPublicKey: pubkey,
                     agePublicKey: agePubkey,
-                    displayName: sealed
+                    shownName: plaintext
                 )
             )
-            let keyFile = (path: KeySet.path(name: metadataName), content: try keySet.yaml())
-            let existingRecipientAgePubkeys = try loadAgeRecipientKeys(
-                repository: repository
-            )
-            let allRecipientAgePubkeys = Array(
-                Set(existingRecipientAgePubkeys + [agePubkey])
-            )
-            let epochFiles = try epochs
-                .rewrappedEpochFilesIncludingRecipients(allRecipientAgePubkeys)
-            let recipients = try epochs.globalRecipientsFile(adding: metadataName)
-            return GitFileChange(files: [keyFile, recipients] + epochFiles)
         }
 
         log("Successfully added and pushed device key", context: "DeviceLinking")
@@ -175,16 +156,6 @@ enum DeviceLinking {
             throw Error.invalidDeviceName
         }
         return name
-    }
-
-    // Loads every key set's age key so the new device joins a wrap
-    // the devices already on the library can still open.
-    private static func loadAgeRecipientKeys(
-        repository: Repository
-    ) throws -> [String] {
-        try KeySet.readAll(in: repository).map {
-            $0.keySet.spec.agePublicKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
     }
 
     // Registers the mTLS transport with libgit2 before the grant push.

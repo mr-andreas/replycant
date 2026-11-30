@@ -1019,7 +1019,12 @@ final class FullResolutionImageLoader: ObservableObject {
     ) async throws -> Data {
         let deviceSpace = item.thumbnail?.metadata.deviceSpace
             ?? item.original.metadata.deviceSpace
-        let thumbnailPath = "encryptionspaces/\(deviceSpace)/binary/media.replycant.com/v1alpha1/ThumbnailSet/\(shardName(entry.name))"
+        let thumbnailPath = EncryptionLayout.binaryPath(
+            space: deviceSpace,
+            apiVersion: ThumbnailSetManifest.apiVersion,
+            kind: ThumbnailSetManifest.kind,
+            name: entry.name
+        )
         let data = try await ImageDiskCacheManager.shared.loadImageData(
             kind: .preview,
             priority: priority,
@@ -1040,8 +1045,12 @@ final class FullResolutionImageLoader: ObservableObject {
         repository: Repository,
         lfsClient: GitLFS
     ) async throws -> Data {
-        let deviceSpace = item.original.metadata.deviceSpace
-        let originalPath = "encryptionspaces/\(deviceSpace)/binary/media.replycant.com/v1alpha1/Original/\(shardName(item.original.metadata.name))"
+        let originalPath = EncryptionLayout.binaryPath(
+            space: item.original.metadata.deviceSpace,
+            apiVersion: OriginalManifest.apiVersion,
+            kind: OriginalManifest.kind,
+            name: item.original.metadata.name
+        )
         let mediaData = try await ImageDiskCacheManager.shared.loadImageData(
             kind: .original,
             priority: priority,
@@ -1524,22 +1533,17 @@ final class FullResolutionImageLoader: ObservableObject {
 
     // Resolves encrypted object metadata and unwraps the per-object DEK locally to keep KEK off backend networks.
     static func resolveVideoPlaybackContext(item: TimelineItem, repository: Repository) throws -> VideoPlaybackContext {
-        let deviceSpace = item.original.metadata.deviceSpace
-        let pointerPath = "encryptionspaces/\(deviceSpace)/binary/media.replycant.com/v1alpha1/Original/\(shardName(item.original.metadata.name))"
-        let pointerContent = try repository.readFile(at: pointerPath)
-        let pointer = try EncryptedLFSPointer.parse(pointerContent)
-
-        let kek = try KEKEpochManager(repository: repository).loadKEK(epoch: pointer.kekEpoch)
-        guard let wrappedDEKData = Data(base64Encoded: pointer.wrappedDEK) else {
-            throw EncryptedLFSError.invalidEncryptionMetadata
-        }
-        let dek = try EncryptionUtils.unwrapDEK(
-            wrappedDEKData,
-            withKEK: kek,
-            kekEpoch: pointer.kekEpoch
+        let pointerPath = EncryptionLayout.binaryPath(
+            space: item.original.metadata.deviceSpace,
+            apiVersion: OriginalManifest.apiVersion,
+            kind: OriginalManifest.kind,
+            name: item.original.metadata.name
         )
-        let dekBase64 = dek.base64EncodedString()
-        return VideoPlaybackContext(encryptedOID: pointer.oid, dekBase64: dekBase64)
+        let opened = try EncryptedLFS.unwrapPointer(at: pointerPath, repository: repository)
+        return VideoPlaybackContext(
+            encryptedOID: opened.pointer.oid,
+            dekBase64: opened.dek.base64EncodedString()
+        )
     }
 
     // Logs current video quality from the player item's selected tracks
@@ -1813,8 +1817,12 @@ final class ImageLoader: ObservableObject {
                 
                 if let thumbnailSet = thumbnailSet,
                    let thumbnail = pickBestThumbnailEntry(from: thumbnailSet, targetWidth: 225) {
-                    let deviceSpace = thumbnailSet.metadata.deviceSpace
-                    let thumbnailPath = "encryptionspaces/\(deviceSpace)/binary/media.replycant.com/v1alpha1/ThumbnailSet/\(shardName(thumbnail.name))"
+                    let thumbnailPath = EncryptionLayout.binaryPath(
+                        space: thumbnailSet.metadata.deviceSpace,
+                        apiVersion: ThumbnailSetManifest.apiVersion,
+                        kind: ThumbnailSetManifest.kind,
+                        name: thumbnail.name
+                    )
                     
                     let fetchSignpost = AppSignposts.begin("TimelineThumbnailFetchLFS")
                     let imageData = try await ImageDiskCacheManager.shared.loadImageData(

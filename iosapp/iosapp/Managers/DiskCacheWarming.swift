@@ -145,8 +145,12 @@ enum DiskCacheWarming {
               let entry = displayThumbnail(in: thumbnailSet) else {
             return nil
         }
-        let deviceSpace = thumbnailSet.metadata.deviceSpace
-        let path = "encryptionspaces/\(deviceSpace)/binary/media.replycant.com/v1alpha1/ThumbnailSet/\(shardName(entry.name))"
+        let path = EncryptionLayout.binaryPath(
+            space: thumbnailSet.metadata.deviceSpace,
+            apiVersion: ThumbnailSetManifest.apiVersion,
+            kind: ThumbnailSetManifest.kind,
+            name: entry.name
+        )
         return DiskCacheWarmRequest(itemId: original.spec.id, lfsPath: path)
     }
 }

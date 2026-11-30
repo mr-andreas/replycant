@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 import LibGit2
@@ -38,5 +39,62 @@ struct EncryptedLFSPointerTests {
         #expect(original.content.contains("x-replycant-kek-epoch 2"))
         #expect(original.content.contains("x-replycant-wrapped-dek d3JhcHBlZA=="))
         #expect(!original.content.contains("x-replycant-chunk-size"))
+    }
+
+    // A space that published its own key set must unwrap with that
+    // key. Using the library key would reject the video, or worse,
+    // accept a pointer that was moved across key sets.
+    @Test func unwrapPointerUsesTheSpaceKeySet() throws {
+        let identity = Curve25519.KeyAgreement.PrivateKey()
+        let libraryKEK = Data(repeating: 0x11, count: 32)
+        let spaceKEK = Data(repeating: 0x22, count: 32)
+        let dek = Data(repeating: 0x33, count: 32)
+        let repoPath = FileManager.default.temporaryDirectory
+            .appendingPathComponent("gitdb-unwrap-\(UUID().uuidString)")
+            .path
+        defer { try? FileManager.default.removeItem(atPath: repoPath) }
+        try Git.initialize()
+        let repo = try Repository.create(at: repoPath, bare: false)
+
+        let libraryEpoch = try AgeCrypto.encrypt(
+            plaintext: libraryKEK,
+            recipients: [identity.publicKey]
+        )
+        let spaceEpoch = try AgeCrypto.encrypt(
+            plaintext: spaceKEK,
+            recipients: [identity.publicKey]
+        )
+        let wrapped = try EncryptionUtils.wrapDEK(dek, withKEK: spaceKEK, kekEpoch: 1)
+        let pointer = EncryptedLFSPointer(
+            oid: Self.encryptedOID,
+            size: 32,
+            kekEpoch: 1,
+            wrappedDEK: wrapped.base64EncodedString()
+        )
+        let path = EncryptionLayout.binaryPath(
+            space: "album",
+            apiVersion: "media.replycant.com/v1alpha1",
+            kind: "Original",
+            name: "clip"
+        )
+        let spaceRoot = EncryptionLayout.spaceKeySetRoot("album")
+        try repo.createCommit(
+            message: "pointer",
+            files: [
+                ("encryption/current", "1\n"),
+                ("encryption/epochs/1.age", try #require(String(data: libraryEpoch, encoding: .utf8))),
+                ("\(spaceRoot)/current", "1\n"),
+                ("\(spaceRoot)/epochs/1.age", try #require(String(data: spaceEpoch, encoding: .utf8))),
+                (path, pointer.content),
+            ]
+        )
+
+        let opened = try EncryptedLFS.unwrapPointer(
+            at: path,
+            repository: repo,
+            ageIdentityLoader: { identity }
+        )
+        #expect(opened.pointer.oid == Self.encryptedOID)
+        #expect(opened.dek == dek)
     }
 }

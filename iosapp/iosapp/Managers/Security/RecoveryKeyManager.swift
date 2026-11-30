@@ -149,26 +149,17 @@ final class RecoveryKeyManager: Sendable {
         try await gitDB.durableCommit(
             message: "Add recovery key \(normalizedLabel) (\(uuid))"
         ) { repository in
-            let epochs = KEKEpochManager(repository: repository)
-            let current = try epochs.loadCurrentKEK()
-            let sealed = try KeySet.encryptDisplayName(
-                kek: current.kek,
-                epoch: current.epoch,
-                name: baseName,
-                plaintext: shownName
+            try LibraryMembership.addMemberChange(
+                repository: repository,
+                epochs: KEKEpochManager(repository: repository),
+                member: LibraryMembership.NewMember(
+                    name: baseName,
+                    type: KeySet.typeRecovery,
+                    mtlsPublicKey: recoverySSH,
+                    agePublicKey: recoveryAgePublic,
+                    shownName: shownName
+                )
             )
-            let keyFile = try keySetFile(
-                name: baseName,
-                type: KeySet.typeRecovery,
-                mtls: recoverySSH,
-                age: recoveryAgePublic,
-                displayName: sealed
-            )
-            let existingAgeRecipients = try loadAgeRecipientKeys(repository: repository)
-            let allAgeRecipients = Array(Set(existingAgeRecipients + [recoveryAgePublic]))
-            let epochFiles = try epochs.rewrappedEpochFilesIncludingRecipients(allAgeRecipients)
-            let recipients = try epochs.globalRecipientsFile(adding: baseName)
-            return GitFileChange(files: [keyFile, recipients] + epochFiles)
         }
         Self.postRecoveryKeysDidChange()
 
@@ -368,32 +359,26 @@ final class RecoveryKeyManager: Sendable {
         let ownAgePublic = try ClientIdentityManager.shared.agePublicKey()
 
         progress?("Re-wrapping encryption keys for this device...", 70)
-        let epochs = KEKEpochManager(
+        // The recovery age key opens the epochs. This device's own age
+        // key is not a recipient until the change below is pushed.
+        let change = try LibraryMembership.addMemberChange(
             repository: repository,
-            ageIdentityLoader: { ageIdentity }
+            epochs: KEKEpochManager(
+                repository: repository,
+                ageIdentityLoader: { ageIdentity }
+            ),
+            member: LibraryMembership.NewMember(
+                name: ownMetadataName,
+                type: KeySet.typeDevice,
+                mtlsPublicKey: ownPublicKey,
+                agePublicKey: ownAgePublic,
+                shownName: shownName
+            )
         )
-        let current = try epochs.loadCurrentKEK()
-        let sealed = try KeySet.encryptDisplayName(
-            kek: current.kek,
-            epoch: current.epoch,
-            name: ownMetadataName,
-            plaintext: shownName.isEmpty ? ownMetadataName : shownName
-        )
-        let ownKey = try keySetFile(
-            name: ownMetadataName,
-            type: KeySet.typeDevice,
-            mtls: ownPublicKey,
-            age: ownAgePublic,
-            displayName: sealed
-        )
-        let existingAgeRecipients = try loadAgeRecipientKeys(repository: repository)
-        let allRecipients = Array(Set(existingAgeRecipients + [ownAgePublic]))
-        let epochFiles = try epochs.rewrappedEpochFilesIncludingRecipients(allRecipients)
-        let recipients = try epochs.globalRecipientsFile(adding: ownMetadataName)
-        let files = [ownKey, recipients] + epochFiles
         try await gitDB.commitFilesWithoutSync(
             message: "Recover device key for \(ownDeviceName) (\(ownDeviceUUID))",
-            files: files
+            files: change.files,
+            deletions: change.deletions
         )
         progress?("Pushing recovered device key...", 75)
         do {
@@ -443,14 +428,6 @@ final class RecoveryKeyManager: Sendable {
         return (label, uuid)
     }
 
-    // Loads every key set's age key, including recovery keys, so a new
-    // epoch stays readable by devices that are not being removed.
-    private func loadAgeRecipientKeys(repository: Repository) throws -> [String] {
-        try KeySet.readAll(in: repository).map {
-            $0.keySet.spec.agePublicKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-    }
-
     // The filename is a slug. The words the user typed are sealed
     // separately, so an empty label still needs a usable file name.
     private func sanitizeLabel(_ label: String) -> String {
@@ -462,27 +439,6 @@ final class RecoveryKeyManager: Sendable {
             return "recovery"
         }
         return KeySet.metadataName(from: trimmed)
-    }
-
-    private func keySetFile(
-        name: String,
-        type: String,
-        mtls: String,
-        age: String,
-        displayName: KeySet.DisplayName?
-    ) throws -> (path: String, content: String) {
-        let keySet = KeySet(
-            apiVersion: KeySet.apiVersionValue,
-            kind: KeySet.kindValue,
-            metadata: .init(name: name),
-            spec: .init(
-                type: type,
-                mtlsPublicKey: mtls,
-                agePublicKey: age,
-                displayName: displayName
-            )
-        )
-        return (KeySet.path(name: name), try keySet.yaml())
     }
 
     // Formats a CryptoKit P-256 public key into SSH ecdsa-sha2-nistp256 form for gitd auth lookup.

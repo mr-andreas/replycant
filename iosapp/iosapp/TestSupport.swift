@@ -103,17 +103,6 @@ class TestSupport {
         }
     }
 
-    // Shards fixture filenames so UITest repositories mirror production git tree layout.
-    private static func shardName(_ name: String) -> String {
-        if name.count < 5 {
-            return name
-        }
-        let first = String(name.prefix(2))
-        let second = String(name.dropFirst(2).prefix(2))
-        let rest = String(name.dropFirst(4))
-        return "\(first)/\(second)/\(rest)"
-    }
-    
     // The in-flight fixture build. Launch returns as soon as this is
     // scheduled; ContentView waits before it treats a missing repo as a
     // device that has no library.
@@ -232,12 +221,12 @@ class TestSupport {
         let deviceSpace = "test-device-uitest"
         
         // Create directory structure
-        let manifestDir = (repoDir as NSString).appendingPathComponent("encryptionspaces/\(deviceSpace)/manifests/media.replycant.com/v1alpha1")
-        let originalManifestDir = (manifestDir as NSString).appendingPathComponent("Original")
-        let thumbnailManifestDir = (manifestDir as NSString).appendingPathComponent("ThumbnailSet")
-        let binaryDir = (repoDir as NSString).appendingPathComponent("encryptionspaces/\(deviceSpace)/binary/media.replycant.com/v1alpha1")
-        let originalBinaryDir = (binaryDir as NSString).appendingPathComponent("Original")
-        let thumbnailBinaryDir = (binaryDir as NSString).appendingPathComponent("ThumbnailSet")
+        let manifestRoot = "\(EncryptionLayout.spacesPrefix)/\(deviceSpace)/manifests/\(OriginalManifest.apiVersion)"
+        let binaryRoot = "\(EncryptionLayout.spacesPrefix)/\(deviceSpace)/binary/\(OriginalManifest.apiVersion)"
+        let originalManifestDir = (repoDir as NSString).appendingPathComponent("\(manifestRoot)/\(OriginalManifest.kind)")
+        let thumbnailManifestDir = (repoDir as NSString).appendingPathComponent("\(manifestRoot)/\(ThumbnailSetManifest.kind)")
+        let originalBinaryDir = (repoDir as NSString).appendingPathComponent("\(binaryRoot)/\(OriginalManifest.kind)")
+        let thumbnailBinaryDir = (repoDir as NSString).appendingPathComponent("\(binaryRoot)/\(ThumbnailSetManifest.kind)")
         
         try FileManager.default.createDirectory(atPath: originalManifestDir, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(atPath: thumbnailManifestDir, withIntermediateDirectories: true)
@@ -349,7 +338,12 @@ class TestSupport {
             )
             
             filesToCommit.append((
-                path: "encryptionspaces/\(deviceSpace)/manifests/media.replycant.com/v1alpha1/Original/\(shardName(name)).yaml",
+                path: EncryptionLayout.manifestPath(
+                    space: deviceSpace,
+                    apiVersion: OriginalManifest.apiVersion,
+                    kind: OriginalManifest.kind,
+                    name: name
+                ),
                 content: originalManifest
             ))
             
@@ -377,7 +371,12 @@ class TestSupport {
             }
             
             filesToCommit.append((
-                path: "encryptionspaces/\(deviceSpace)/binary/media.replycant.com/v1alpha1/Original/\(shardName(name))",
+                path: EncryptionLayout.binaryPath(
+                    space: deviceSpace,
+                    apiVersion: OriginalManifest.apiVersion,
+                    kind: OriginalManifest.kind,
+                    name: name
+                ),
                 content: originalPointer
             ))
             
@@ -440,7 +439,12 @@ class TestSupport {
                 ).content
                 
                 filesToCommit.append((
-                    path: "encryptionspaces/\(deviceSpace)/binary/media.replycant.com/v1alpha1/ThumbnailSet/\(shardName(thumbnailName))",
+                    path: EncryptionLayout.binaryPath(
+                        space: deviceSpace,
+                        apiVersion: ThumbnailSetManifest.apiVersion,
+                        kind: ThumbnailSetManifest.kind,
+                        name: thumbnailName
+                    ),
                     content: thumbnailPointer
                 ))
             }
@@ -462,7 +466,12 @@ class TestSupport {
             )
 
             filesToCommit.append((
-                path: "encryptionspaces/\(deviceSpace)/manifests/media.replycant.com/v1alpha1/ThumbnailSet/\(shardName("\(name)-thumbs")).yaml",
+                path: EncryptionLayout.manifestPath(
+                    space: deviceSpace,
+                    apiVersion: ThumbnailSetManifest.apiVersion,
+                    kind: ThumbnailSetManifest.kind,
+                    name: "\(name)-thumbs"
+                ),
                 content: thumbnailSetManifest
             ))
         }
