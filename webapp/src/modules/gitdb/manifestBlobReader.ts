@@ -55,6 +55,22 @@ const readStoredSpaceMode = (gitdir: string, space: string): "own" | "global" | 
   }
 };
 
+const storedSpaces = (gitdir: string): string[] => {
+  const prefix = spaceModeStorageKey(gitdir, "");
+  try {
+    const storage = globalThis.localStorage;
+    if (!storage) return [];
+    const spaces: string[] = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (key?.startsWith(prefix)) spaces.push(key.slice(prefix.length));
+    }
+    return spaces;
+  } catch {
+    return [];
+  }
+};
+
 const writeStoredSpaceMode = (gitdir: string, space: string, mode: "own" | "global"): void => {
   try {
     globalThis.localStorage?.setItem(spaceModeStorageKey(gitdir, space), mode);
@@ -230,10 +246,17 @@ export class ManifestBlobReader {
   // until current moves. A new commit can point a space at a different
   // key set even when the library epoch blob is unchanged, so the
   // per-commit key-set answers are dropped with the commit.
+  // Every space seen before is checked here, not only spaces whose
+  // manifests changed: a commit that only adds or removes a space's
+  // own key set must stop sync too.
   async refreshKekCacheState(commitHash: string): Promise<void> {
     if (commitHash !== this.keySetCommit) {
       this.keySetRoots.clear();
       this.keySetCommit = commitHash;
+      const seen = new Set([...this.spaceModes.keys(), ...storedSpaces(this.gitdir)]);
+      for (const space of seen) {
+        await this.pinSpaceMode(commitHash, space);
+      }
     }
     const currentEntry = await this.readBlobAtCommitPathOrNull(commitHash, "encryption/current");
     const nextOid = currentEntry?.oid ?? null;
@@ -252,6 +275,15 @@ export class ManifestBlobReader {
     const cacheKey = `${commitHash}\n${space}`;
     const cached = this.keySetRoots.get(cacheKey);
     if (cached) return cached;
+    const mode = await this.pinSpaceMode(commitHash, space);
+    const root = mode === "own" ? `encryptionspaces/${space}/encryption` : "encryption";
+    this.keySetRoots.set(cacheKey, root);
+    return root;
+  }
+
+  // Trusts the first key set seen for a space and refuses any later
+  // commit that gives it a different one.
+  private async pinSpaceMode(commitHash: string, space: string): Promise<"own" | "global"> {
     const currentPath = `encryptionspaces/${space}/encryption/current`;
     const current = await this.readBlobAtCommitPathOrNull(commitHash, currentPath);
     const mode = current ? "own" : "global";
@@ -267,9 +299,7 @@ export class ManifestBlobReader {
     } else if (!this.spaceModes.has(space)) {
       this.spaceModes.set(space, previous);
     }
-    const root = current ? `encryptionspaces/${space}/encryption` : "encryption";
-    this.keySetRoots.set(cacheKey, root);
-    return root;
+    return mode;
   }
 
   // Loads one KEK epoch from one key set. The same epoch number in

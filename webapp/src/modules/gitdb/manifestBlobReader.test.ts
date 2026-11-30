@@ -225,6 +225,23 @@ describe("ManifestBlobReader", () => {
     await expect(reader.keySetRoot("later", path)).rejects.toThrow(/changed key set/);
   });
 
+  // A commit can add a space's own key set without touching any of
+  // its manifests. Sync must still stop on that commit, including
+  // after a reload, rather than wait for the space's next manifest.
+  it("refuses a key set change in a commit with no manifest change", async () => {
+    let own = false;
+    vi.spyOn(git, "readBlob").mockImplementation(async ({ filepath }: { filepath?: string }) => {
+      if (own && filepath === "encryptionspaces/album/encryption/current") {
+        return { blob: new TextEncoder().encode("1\n"), oid: "space-current" } as never;
+      }
+      throw new Error(`missing ${filepath}`);
+    });
+    const path = "encryptionspaces/album/manifests/media.replycant.com/v1alpha1/Original/photo-1.yaml";
+    await createReader().keySetRoot("commit", path);
+    own = true;
+    await expect(createReader().refreshKekCacheState("later")).rejects.toThrow(/changed key set/);
+  });
+
   // A full resync decodes every manifest in a space. The space's key
   // set is the same for the whole commit, so the current file is read once.
   it("reads a space key set once while decoding several manifests", async () => {

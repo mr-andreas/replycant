@@ -81,9 +81,9 @@ public actor ManifestSyncEngine {
         }
 
         let changedPaths = try listChangedManifestPathsBetweenCommits(oldCommit: previousSynced, newCommit: head)
-        // A commit can publish encryption/current without touching a
-        // manifest. The manifest diff is then empty, and advancing the
-        // checkpoint would keep rows that were opened with the old key.
+        // A commit can add or remove a space's own key set without
+        // touching a manifest. That is still tampering, so every space
+        // seen before is checked, not only the ones in the diff.
         try await refuseFlippedSpaceModes(commitOid: head)
         try await pinSpaceModes(paths: changedPaths, commitOid: head)
         if changedPaths.isEmpty {
