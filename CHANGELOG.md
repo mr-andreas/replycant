@@ -24,6 +24,7 @@
 #### iOS app
 
 - videos in a space with its own key set now play
+- a space that gains or loses its own key set stops sync even when that commit does not change a photo
 - swiping up on a video shows its details
 - photos and videos added by the importer show up in the timeline
 - recovering or pairing a library no longer replaces the setup wizard with the "local data was reset" screen while the library is still being cloned

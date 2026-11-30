@@ -81,6 +81,10 @@ public actor ManifestSyncEngine {
         }
 
         let changedPaths = try listChangedManifestPathsBetweenCommits(oldCommit: previousSynced, newCommit: head)
+        // A commit can publish encryption/current without touching a
+        // manifest. The manifest diff is then empty, and advancing the
+        // checkpoint would keep rows that were opened with the old key.
+        try await refuseFlippedSpaceModes(commitOid: head)
         try await pinSpaceModes(paths: changedPaths, commitOid: head)
         if changedPaths.isEmpty {
             // Advances checkpoint only when manifest trees are identical (e.g. rebase rewrote commit IDs).
@@ -442,6 +446,24 @@ public actor ManifestSyncEngine {
             output[root] = byEpoch
         }
         return output
+    }
+
+    // Compares every space this cache already opened with the key set
+    // at this commit. Manifest diffs do not include encryption/current,
+    // so this is what stops a key-set swap that changes no photo.
+    private func refuseFlippedSpaceModes(commitOid: String) async throws {
+        for (space, stored) in try await database.recordedSpaceModes() {
+            let current = EncryptionLayout.spaceKeySetRoot(space) + "/current"
+            let own = try repository.readBlobDataAtCommit(commitOid: commitOid, filepath: current) != nil
+            let mode = own ? "own" : "global"
+            if stored != mode {
+                throw EncryptionIntegrityError(
+                    space: space,
+                    path: current,
+                    reason: "the space changed key set"
+                )
+            }
+        }
     }
 
     // The path picks the key set. A space that gained or lost its own

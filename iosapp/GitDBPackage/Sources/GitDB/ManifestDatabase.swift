@@ -499,6 +499,33 @@ public actor ManifestDatabase {
         }
     }
 
+    // Spaces this cache has already opened, with the key-set mode
+    // recorded then. Incremental sync checks these even when the
+    // manifest tree is unchanged.
+    func recordedSpaceModes() throws -> [(space: String, mode: String)] {
+        try dbQueue.read { db in
+            let rows = try Row.fetchAll(
+                db,
+                sql: "SELECT key, value FROM sync_metadata WHERE key LIKE ?",
+                arguments: ["space-mode/%"]
+            )
+            return rows.compactMap { row in
+                guard
+                    let key: String = row["key"],
+                    let mode: String = row["value"],
+                    key.hasPrefix("space-mode/")
+                else {
+                    return nil
+                }
+                let space = String(key.dropFirst("space-mode/".count))
+                guard !space.isEmpty else {
+                    return nil
+                }
+                return (space, mode)
+            }
+        }
+    }
+
     // Persists the format the current cache snapshot was built from.
     private func writeCacheFormatVersion(_ version: Int, db: Database) throws {
         try writeMetadata(
