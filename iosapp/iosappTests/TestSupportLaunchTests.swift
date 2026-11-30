@@ -36,7 +36,7 @@ struct TestSupportLaunchTests {
         )
         let router = TailnetSessionRouter()
 
-        TestSupport.isolateUITestNetwork(
+        try TestSupport.isolateUITestNetwork(
             configurations: configurations,
             router: router
         )
@@ -47,5 +47,53 @@ struct TestSupportLaunchTests {
         #expect(configurations.load() == nil)
         let session = URLSessionConfiguration.ephemeral
         #expect(router.applySynchronously(to: session))
+    }
+
+    // Preferences written outside the app container, for example with
+    // simctl, sit below the container domain. clear() only removes the
+    // container copy, so the leftover would still start a join and the
+    // later failures would not say why.
+    //
+    // register(defaults:) would reproduce that, but it is process-wide
+    // and every other suite would then keep the value too. This defaults
+    // object keeps it for this test alone.
+    @Test func isolateUITestNetworkRefusesAConfigurationTheClearCannotRemove() throws {
+        let encoded = try JSONEncoder().encode(
+            TailnetConfigurationManager.from(headscaleURL: "https://hs.example.com")
+        )
+        let configurations = TailnetConfigurationManager(
+            defaults: UnclearedTailnetDefaults(retained: encoded)
+        )
+
+        let error = #expect(throws: StaleTailnetPreferenceError.self) {
+            try TestSupport.isolateUITestNetwork(
+                configurations: configurations,
+                router: TailnetSessionRouter()
+            )
+        }
+        #expect(error?.localizedDescription.contains("simctl spawn defaults write") == true)
+    }
+}
+
+// Returns the tailnet configuration even after removeObject. That is what
+// a value in a lower preferences domain does: clear() succeeds and the
+// next read still finds it.
+private final class UnclearedTailnetDefaults: UserDefaults {
+    private let retained: Data
+
+    init(retained: Data) {
+        self.retained = retained
+        super.init(suiteName: "replycant.tests.uitest-tailnet.\(UUID().uuidString)")!
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("not used")
+    }
+
+    override func data(forKey defaultName: String) -> Data? {
+        if defaultName == "replycant.tailnet.config" {
+            return retained
+        }
+        return super.data(forKey: defaultName)
     }
 }

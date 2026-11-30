@@ -76,13 +76,17 @@ enum IntegrationEnvironment {
     }
 
     // Appends deterministic media commits for sync/database verification cases.
-    static func seedMedia(mediaCount: Int, commitCount: Int, deviceSpace: String) async throws {
+    static func seedMedia(mediaCount: Int, commitCount: Int, encryptionSpace: String) async throws {
         struct SeedRequest: Encodable {
             let mediaCount: Int
             let commitCount: Int
-            let deviceSpace: String
+            let encryptionSpace: String
         }
-        let request = SeedRequest(mediaCount: mediaCount, commitCount: commitCount, deviceSpace: deviceSpace)
+        let request = SeedRequest(
+            mediaCount: mediaCount,
+            commitCount: commitCount,
+            encryptionSpace: encryptionSpace
+        )
         _ = try await postJSON(path: "/seed", body: request)
     }
 

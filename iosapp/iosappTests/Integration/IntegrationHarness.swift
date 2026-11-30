@@ -57,6 +57,12 @@ enum IntegrationHarness {
     // kept from the previous test would belong to a key gitd has just revoked.
     private static func wipeLocalState() async throws {
         await TailnetBootstrap.shared.leave()
+        // leave() clears the container copy. A value that is still
+        // readable was written outside that container, and the next
+        // assertion would fail without saying so.
+        if TailnetConfigurationManager.shared.load() != nil {
+            throw IntegrationHarnessError.tailnetConfigurationSurvivedClear
+        }
         let tailnetState = TailnetBootstrap.stateDirectory
         if FileManager.default.fileExists(atPath: tailnetState.path) {
             try FileManager.default.removeItem(at: tailnetState)
@@ -147,6 +153,7 @@ enum IntegrationHarness {
 enum IntegrationHarnessError: Error, CustomStringConvertible {
     case missingClientIdentity
     case missingPinnedCA
+    case tailnetConfigurationSurvivedClear
 
     // Produces concise diagnostics for quickly fixing local integration environment issues.
     var description: String {
@@ -155,6 +162,8 @@ enum IntegrationHarnessError: Error, CustomStringConvertible {
             return "client identity is missing after generation"
         case .missingPinnedCA:
             return "pinned CA is missing after server trust configuration"
+        case .tailnetConfigurationSurvivedClear:
+            return StaleTailnetPreferenceError.message
         }
     }
 }

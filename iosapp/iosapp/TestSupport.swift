@@ -38,6 +38,16 @@ extension TailnetSessionRouter {
     }
 }
 
+// A tailnet configuration that clear() could not remove. Preferences
+// written outside the app container keep supplying it, and a UI test
+// that continues would join that host for reasons the later failures
+// never mention.
+struct StaleTailnetPreferenceError: Error, LocalizedError, Equatable {
+    static let message = "A tailnet configuration survived the clear, probably from preferences written outside the app container, such as with `simctl spawn defaults write`."
+
+    var errorDescription: String? { Self.message }
+}
+
 // Test support code for UI testing
 // This exists to keep UITest-only fixture setup out of shipped builds.
 class TestSupport {
@@ -122,7 +132,14 @@ class TestSupport {
 
         print("TestSupport: Running in UI test mode")
 
-        isolateUITestNetwork()
+        // A leftover configuration makes the fixture library wait on a
+        // join that never finishes. Failing here names that cause; the
+        // gesture failures that follow do not.
+        do {
+            try isolateUITestNetwork()
+        } catch {
+            fatalError("TestSupport: \(error.localizedDescription)")
+        }
 
         scheduleRepositoryPreparation {
             Self.runDeferredFixtureSetup()
@@ -135,8 +152,14 @@ class TestSupport {
     static func isolateUITestNetwork(
         configurations: TailnetConfigurationManager = .shared,
         router: TailnetSessionRouter = .shared
-    ) {
+    ) throws {
         configurations.clear()
+        // A value that outlives clear() comes from a preferences domain
+        // below the app container. Joining it would hang the fixture
+        // library on a host the test did not choose.
+        if configurations.load() != nil {
+            throw StaleTailnetPreferenceError()
+        }
         router.use(PassthroughTailnetNode())
     }
 

@@ -86,7 +86,7 @@ struct GitdIntegrationTests {
     func syncRoundTripHydratesGitDB() async throws {
         let context = try await IntegrationHarness.prepareSeededAndProvisioned()
         let deviceSpace = "ios-integration-device"
-        try await IntegrationEnvironment.seedMedia(mediaCount: 12, commitCount: 3, deviceSpace: deviceSpace)
+        try await IntegrationEnvironment.seedMedia(mediaCount: 12, commitCount: 3, encryptionSpace: deviceSpace)
         _ = try IntegrationHarness.cloneIntoManagedRepository(from: context.mtlsRemoteURL)
 
         GitDBManager.shared.clearGitDB()
