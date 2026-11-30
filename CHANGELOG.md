@@ -41,6 +41,10 @@
 - home-server logs no longer include their own timestamp
 - one unreadable key no longer locks every device out of the library
 
+#### git-replycant
+
+- cloning or checking out a large library no longer slows to about 100 files a second
+
 #### replycant-importer
 
 - imported photos keep their GPS altitude

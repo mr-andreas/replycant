@@ -275,8 +275,33 @@ func TestKeySetRootUsesGlobalWhenSpaceHasNoKeySet(t *testing.T) {
 	assert.Equal(t, gitcrypt.GlobalKeySetRoot, root)
 }
 
+// TestKeySetRootReusesFirstAnswerInProcess keeps a checkout from
+// asking git which key set a space uses on every file. One filter
+// process serves one tree, so the first answer stays valid even if
+// the working tree changes underneath it.
+func TestKeySetRootReusesFirstAnswerInProcess(t *testing.T) {
+	repo := testInitRepo(t)
+	testWriteFile(t, filepath.Join(repo, "gitdb", "version"), []byte("3\n"), 0o644)
+	testWriteFile(t, filepath.Join(repo, "encryption", "current"), []byte("1\n"), 0o644)
+	testRunGit(t, repo, "add", ".")
+	testRunGit(t, repo, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-m", "init")
+
+	rt := &FilterRuntime{repoRoot: repo}
+	path := "encryptionspaces/phone/manifests/a.yaml"
+	root, err := rt.keySetRoot(path)
+	require.NoError(t, err)
+	assert.Equal(t, gitcrypt.GlobalKeySetRoot, root)
+
+	testWriteFile(t, filepath.Join(repo, "encryptionspaces", "phone", "encryption", "current"), []byte("1\n"), 0o644)
+	root, err = rt.keySetRoot(path)
+	require.NoError(t, err)
+	assert.Equal(t, gitcrypt.GlobalKeySetRoot, root)
+}
+
 // TestSpaceModeFlipIsRefused stops a space that gains its own key set
-// after the client has already accepted the global one.
+// after the client has already accepted the global one. A new filter
+// process is a new git command, so it must notice the change. The
+// process that already answered does not look again.
 func TestSpaceModeFlipIsRefused(t *testing.T) {
 	repo := testInitRepo(t)
 	testWriteFile(t, filepath.Join(repo, "encryption", "current"), []byte("1\n"), 0o644)
@@ -290,7 +315,8 @@ func TestSpaceModeFlipIsRefused(t *testing.T) {
 	assert.Equal(t, gitcrypt.GlobalKeySetRoot, root)
 
 	testWriteFile(t, filepath.Join(repo, "encryptionspaces", "phone", "encryption", "current"), []byte("1\n"), 0o644)
-	_, err = rt.keySetRoot(path)
+	fresh := &FilterRuntime{repoRoot: repo}
+	_, err = fresh.keySetRoot(path)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "changed key set")
 }

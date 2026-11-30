@@ -17,11 +17,15 @@ import (
 
 // FilterRuntime holds cached crypto state so one process can handle many files efficiently.
 type FilterRuntime struct {
-	repoRoot            string
-	identity            gitcrypt.Identity
-	kekCache            map[kekCacheKey][]byte
-	spaceModes          map[string]bool
-	spaceModesLoaded    bool
+	repoRoot         string
+	identity         gitcrypt.Identity
+	kekCache         map[kekCacheKey][]byte
+	spaceModes       map[string]bool
+	spaceModesLoaded bool
+	// The key set a space uses is fixed for the tree git is checking
+	// out, and one filter process serves one git command. Without this,
+	// a space on the library key costs several git processes per file.
+	keySetRoots         map[string]string
 	indexHashCache      map[string][32]byte
 	indexEncryptedCache map[string][]byte
 	lfsProcess          *gitcrypt.LFSFilterProcess
@@ -195,6 +199,7 @@ func NewFilterRuntime() (*FilterRuntime, error) {
 		repoRoot:            repoRoot,
 		identity:            local.Identity,
 		kekCache:            make(map[kekCacheKey][]byte),
+		keySetRoots:         make(map[string]string),
 		indexHashCache:      make(map[string][32]byte),
 		indexEncryptedCache: make(map[string][]byte),
 	}
@@ -491,6 +496,14 @@ func (r *FilterRuntime) keySetRoot(pathname string) (string, error) {
 	if !ok {
 		return gitcrypt.GlobalKeySetRoot, nil
 	}
+	// Tests build a runtime without NewFilterRuntime. A missing map
+	// would panic on the first space instead of answering it.
+	if r.keySetRoots == nil {
+		r.keySetRoots = map[string]string{}
+	}
+	if root, ok := r.keySetRoots[space]; ok {
+		return root, nil
+	}
 	current := gitcrypt.SpaceKeySetRoot(space) + "/current"
 	_, err := r.ReadRepoFile(current)
 	own := err == nil
@@ -498,14 +511,18 @@ func (r *FilterRuntime) keySetRoot(pathname string) (string, error) {
 		return "", err
 	}
 	// A space that later gains or loses its own key set would let a
-	// writer substitute a KEK the client has not accepted.
+	// writer substitute a KEK the client has not accepted. The stored
+	// answer is written only after that check, and only for this
+	// process. The next git command starts empty and checks again.
 	if err := r.noteSpaceMode(space, own); err != nil {
 		return "", err
 	}
+	root := gitcrypt.GlobalKeySetRoot
 	if own {
-		return gitcrypt.SpaceKeySetRoot(space), nil
+		root = gitcrypt.SpaceKeySetRoot(space)
 	}
-	return gitcrypt.GlobalKeySetRoot, nil
+	r.keySetRoots[space] = root
+	return root, nil
 }
 
 // noteSpaceMode records the first key set a space was seen with.
