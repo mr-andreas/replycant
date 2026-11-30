@@ -144,9 +144,6 @@ struct TimelineInitialBottomAnchorTests {
         #expect(grid.contentSize.height > grid.bounds.height)
         let top = -grid.adjustedContentInset.top
         grid.restoreContentOffset(CGPoint(x: 0, y: top))
-        // A mistaken redirect animates toward the newest row. Spin so that
-        // jump shows up as a settled offset instead of a pending animation.
-        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         #expect(
             abs(grid.contentOffset.y - top) <= 0.5,
             "offset \(grid.contentOffset.y) top \(top) size \(grid.contentSize)"
@@ -157,6 +154,10 @@ struct TimelineInitialBottomAnchorTests {
     // offset a tab reselect uses. The one-shot flag lets that write
     // through, and is consumed so the next tab reselect still jumps
     // to the newest row.
+    //
+    // The package test host does not run UIKit scroll animations, so
+    // this checks the write synchronously. Without the flag the same
+    // write is sent to the newest row.
     @Test @MainActor func notchTopAnchorStaysOnTheOldestRow() {
         let layout = UICollectionViewFlowLayout()
         layout.itemSize = CGSize(width: 140, height: 140)
@@ -185,8 +186,7 @@ struct TimelineInitialBottomAnchorTests {
         grid.restoreContentOffset(CGPoint(x: 0, y: bottom))
         #expect(abs(grid.contentOffset.y - bottom) <= 0.5)
         grid.honorsNextTopAnchor = true
-        grid.setContentOffset(CGPoint(x: 0, y: top), animated: true)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        grid.setContentOffset(CGPoint(x: 0, y: top), animated: false)
         #expect(grid.honorsNextTopAnchor == false)
         #expect(
             abs(grid.contentOffset.y - top) <= 0.5,

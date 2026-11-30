@@ -211,7 +211,7 @@ struct SparseIndexWindowTests {
 
         window.schedulePaging(around: 210)
         window.schedulePaging(around: 220)
-        try? await Task.sleep(nanoseconds: 50_000_000)
+        await waitUntil { window.loadedOffset == 100 }
 
         #expect(source.calls == [PageCall(kind: "before", detail: "200")])
         #expect(window.loadedOffset == 100)
