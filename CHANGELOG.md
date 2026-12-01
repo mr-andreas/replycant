@@ -42,6 +42,7 @@
 
 #### Server
 
+- pushes that rewrite an existing branch are rejected
 - home-server logs no longer include their own timestamp
 - one unreadable key no longer locks every device out of the library
 

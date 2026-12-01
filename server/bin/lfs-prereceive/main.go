@@ -26,6 +26,12 @@ type RefUpdate struct {
 }
 
 var gitRunner = runGit
+
+// ancestorCheck decides whether the old tip is contained in the new tip.
+// Tests replace it so the policy can be checked without a repository.
+// Production asks git, which can see objects the push has not referenced yet.
+var ancestorCheck = gitMergeBaseIsAncestor
+
 var containerLog = newContainerLogger()
 
 // newContainerLogger routes operational hook logs to the container log stream.
@@ -51,6 +57,27 @@ func newContainerLogger() *log.Logger {
 
 // run executes pre-receive validation and returns an error that should reject the push when non-nil.
 func run() error {
+	return validatePush(os.Stdin)
+}
+
+// validatePush applies every pre-receive rule to one push. The ancestry
+// check runs even when the LFS store is not configured, because skipping
+// LFS validation must not also skip history protection.
+func validatePush(stdin io.Reader) error {
+	updates, err := readUpdates(stdin)
+	if err != nil {
+		containerLog.Printf("failed to parse pre-receive updates: %v", err)
+		return err
+	}
+	if err := rejectNonFastForwards(updates); err != nil {
+		containerLog.Printf("%v", err)
+		return err
+	}
+	if len(updates) == 0 {
+		containerLog.Printf("received no ref updates; skipping validation")
+		return nil
+	}
+
 	lfsDir := strings.TrimSpace(os.Getenv("REPLYCANT_LFS_DIR"))
 	if lfsDir == "" {
 		containerLog.Printf("lfs dir not configured; skipping validation")
@@ -61,16 +88,6 @@ func run() error {
 	if err != nil {
 		containerLog.Printf("failed to open lfs store at %q: %v", lfsDir, err)
 		return fmt.Errorf("open lfs store: %w", err)
-	}
-
-	updates, err := readUpdates(os.Stdin)
-	if err != nil {
-		containerLog.Printf("failed to parse pre-receive updates: %v", err)
-		return err
-	}
-	if len(updates) == 0 {
-		containerLog.Printf("received no ref updates; skipping validation")
-		return nil
 	}
 	refNames := make([]string, 0, len(updates))
 	for _, update := range updates {
@@ -117,6 +134,51 @@ func run() error {
 	return errors.New(strings.TrimSpace(b.String()))
 }
 
+// rejectNonFastForwards refuses a push that moves an existing ref to a
+// commit which does not contain the current tip. Clients share one history
+// of membership, keys, and media pointers; a force push would drop commits
+// other devices already have. Creating or deleting a ref is left alone.
+func rejectNonFastForwards(updates []RefUpdate) error {
+	rejected := []string{}
+	for _, update := range updates {
+		if update.OldHash == zeroHash || update.NewHash == zeroHash || update.OldHash == update.NewHash {
+			continue
+		}
+		ancestor, err := ancestorCheck(update.OldHash, update.NewHash)
+		if err != nil {
+			return fmt.Errorf("check fast-forward for %s: %w", update.RefName, err)
+		}
+		if !ancestor {
+			rejected = append(rejected, update.RefName)
+		}
+	}
+	if len(rejected) == 0 {
+		return nil
+	}
+	return fmt.Errorf("push rejected: non-fast-forward update of %s", strings.Join(rejected, ", "))
+}
+
+// gitMergeBaseIsAncestor reports whether oldHash is contained in newHash.
+// receive-pack leaves the pushed objects visible to the hook, so this sees
+// a commit that is not on a ref yet. Exit 1 means the update is a rewrite,
+// not that git itself failed.
+func gitMergeBaseIsAncestor(oldHash, newHash string) (bool, error) {
+	cmd := exec.Command("git", "merge-base", "--is-ancestor", oldHash, newHash)
+	output, err := cmd.CombinedOutput()
+	if err == nil {
+		return true, nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return false, nil
+	}
+	detail := strings.TrimSpace(string(output))
+	if detail == "" {
+		return false, err
+	}
+	return false, fmt.Errorf("%w (output: %s)", err, detail)
+}
+
 // main is the process entrypoint required by Git hook execution semantics.
 func main() {
 	if err := run(); err != nil {
@@ -128,7 +190,7 @@ func main() {
 }
 
 // readUpdates parses pre-receive stdin lines into typed ref updates.
-func readUpdates(stdin *os.File) ([]RefUpdate, error) {
+func readUpdates(stdin io.Reader) ([]RefUpdate, error) {
 	scanner := bufio.NewScanner(stdin)
 	updates := []RefUpdate{}
 

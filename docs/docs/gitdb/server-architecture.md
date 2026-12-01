@@ -95,7 +95,7 @@ The Git server handles all Git Smart HTTP operations with mTLS authentication.
 5. If authorized and the path is `/pair`, gitd seals a pairing record and publishes it to the discovery API
 6. If authorized and the path matches `/decryptd/*` or `/transcoded/*`, the prefix is stripped and the request is proxied to that upstream, with server-side Basic auth injected when the configured upstream URL carries credentials
 7. Otherwise, request is proxied to `git-http-backend` via CGI
-8. On push (`git-receive-pack`), Git runs the `pre-receive` hook to verify referenced LFS objects exist on disk
+8. On push (`git-receive-pack`), Git runs the `pre-receive` hook to verify referenced LFS objects exist on disk. The same hook rejects a ref update that is not a fast-forward
 9. If validation succeeds, refs are updated; otherwise the push is rejected atomically
 
 ### CGI Environment
