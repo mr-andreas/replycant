@@ -10,6 +10,7 @@
 
 #### iOS app
 
+- settings shows download timing percentiles for this launch and for the retained log
 - opening a photo on a cellular or low-data connection shows the large thumbnail instead of downloading the original
 - a long library update shows the system progress bar after a couple of seconds
 - Settings shows descriptive device and recovery key names

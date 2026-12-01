@@ -67,9 +67,16 @@ enum LFSRequestLog {
         maxRows: maxRows
     )
 
+    /// Wall clock of the first install. Since-app-start timings use
+    /// it so an earlier launch stays in the long-term window only.
+    private(set) static var appStartedAtMs: Int64 = 0
+
     /// Points the LibGit2 sink at the shared store. Opening the file
     /// waits for the first call, so launch does not pay for sqlite.
     static func install() {
+        if appStartedAtMs == 0 {
+            appStartedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
+        }
         let store = shared
         LFSRequestRecording.setHandler { sample in
             store.record(sample)

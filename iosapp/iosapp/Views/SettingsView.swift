@@ -85,6 +85,10 @@ struct SettingsView: View {
                     NavigationLink(destination: ApplicationLogView()) {
                         Label("Application log", systemImage: "doc.text")
                     }
+
+                    NavigationLink(destination: LFSTimingsView()) {
+                        Label("Timings", systemImage: "timer")
+                    }
                 } header: {
                     Text("Advanced")
                 }

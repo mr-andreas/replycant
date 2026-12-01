@@ -162,6 +162,7 @@ struct AppScreenGalleryTests {
             "Settings / playback",
             "Settings / cache",
             "Settings / application log",
+            "Settings / timings",
             "Settings / connection",
         ])
     }

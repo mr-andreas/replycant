@@ -100,6 +100,58 @@ enum AppScreenGallery {
         )
     ]
 
+    // One earlier thumbnail, one from this launch, and one original.
+    // The picker then has a different number in each size bucket.
+    private static let timingPreviewRows: [LFSRequestLogRow] = [
+        timingPreviewRow(
+            recordedAtMs: 900,
+            objectBytes: 2_000,
+            ttfbMs: 20,
+            totalMs: 40
+        ),
+        timingPreviewRow(
+            recordedAtMs: 1_000,
+            objectBytes: 2_000,
+            ttfbMs: 30,
+            totalMs: 80
+        ),
+        timingPreviewRow(
+            recordedAtMs: 1_100,
+            objectBytes: 2_000_000,
+            ttfbMs: 100,
+            totalMs: 400
+        ),
+    ]
+
+    private static func timingPreviewRow(
+        recordedAtMs: Int64,
+        objectBytes: Int64,
+        ttfbMs: Int,
+        totalMs: Int
+    ) -> LFSRequestLogRow {
+        LFSRequestLogRow(
+            id: recordedAtMs,
+            recordedAtMs: recordedAtMs,
+            operation: "download",
+            server: "https://library.example",
+            connection: "wifi",
+            isExpensive: false,
+            isConstrained: false,
+            priority: nil,
+            objectBytes: objectBytes,
+            transferredBytes: objectBytes,
+            ttfbMs: ttfbMs,
+            totalMs: totalMs,
+            httpStatus: 200,
+            urlErrorCode: nil,
+            waitMs: nil,
+            inflight: nil,
+            reused: nil,
+            networkProtocol: nil,
+            oid: "preview"
+        )
+    }
+
     // A running node with a direct path so the Connection tile shows
     // every row a joined device can see, without talking to a tailnet.
     private static let sampleConnectionReport = try! TailnetStatusReport.decode(
@@ -455,6 +507,12 @@ enum AppScreenGallery {
         },
         stacked("Settings / application log", section: .settings) {
             ApplicationLogView(previewText: ApplicationLogView.gallerySample)
+        },
+        stacked("Settings / timings", section: .settings) {
+            LFSTimingsView(
+                previewRows: Self.timingPreviewRows,
+                previewStartedAtMs: 1_000
+            )
         },
         stacked("Settings / connection", section: .settings) {
             ConnectionSettingsView(report: Self.sampleConnectionReport)
