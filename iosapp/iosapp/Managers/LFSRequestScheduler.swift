@@ -83,7 +83,11 @@ actor LFSRequestScheduler {
         // Task.detached does not inherit task-locals, so the queue
         // facts have to be re-bound inside the worker. That is what
         // lets GitLFS print wait and inflight without a new argument.
-        let queue = LFSDownloadQueueTrace(waitMs: waitMs, inflight: inflight)
+        let queue = LFSDownloadQueueTrace(
+            waitMs: waitMs,
+            inflight: inflight,
+            priority: priority.rawValue
+        )
         let shared = SharedRequest(
             typeID: ObjectIdentifier(T.self),
             task: Task.detached {

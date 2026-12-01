@@ -20,6 +20,27 @@ enum AutomaticUploadDecision: Equatable {
     case wiFiNotConnected
 }
 
+// The radio mix at one moment, kept so an LFS log row can be grouped
+// later without holding an NWPath. Expensive and constrained stay
+// beside the name: a personal hotspot is still wifi.
+struct NetworkPathSnapshot: Equatable {
+    var isSatisfied: Bool
+    var usesCellular: Bool
+    var usesWifi: Bool
+    var usesWired: Bool
+    var isExpensive: Bool
+    var isConstrained: Bool
+
+    static let unknown = NetworkPathSnapshot(
+        isSatisfied: false,
+        usesCellular: false,
+        usesWifi: false,
+        usesWired: false,
+        isExpensive: false,
+        isConstrained: false
+    )
+}
+
 // Reports whether the current path would bill the user for a full-size
 // media transfer, so playback and uploads can ask before starting one.
 protocol NetworkCostProviding: AnyObject {
@@ -35,6 +56,20 @@ final class NetworkCostMonitor: NetworkCostProviding {
     private let subject = CurrentValueSubject<Bool, Never>(false)
     private let monitor = NWPathMonitor()
     private let queue = DispatchQueue(label: "NetworkCostMonitor")
+    private let snapshotLock = NSLock()
+    private var pathSnapshot = NetworkPathSnapshot.unknown
+
+    // Names the radio an average should group by. Cellular wins when the
+    // path lists both, because that transfer used the cell radio and
+    // would make wifi look slower than it was. An unsatisfied path is
+    // unknown even if an interface flag is still set.
+    static func connectionKind(for snapshot: NetworkPathSnapshot) -> String {
+        guard snapshot.isSatisfied else { return "unknown" }
+        if snapshot.usesCellular { return "cellular" }
+        if snapshot.usesWifi { return "wifi" }
+        if snapshot.usesWired { return "wired" }
+        return "other"
+    }
 
     // Treats cellular billing and Low Data Mode as metered. Either one is
     // enough to warn, because a full-quality file is large on both.
@@ -127,6 +162,14 @@ final class NetworkCostMonitor: NetworkCostProviding {
         }
     }
 
+    // The path at the moment a transfer finishes. The log writer reads
+    // this off the main thread, so it cannot use the metered subject.
+    var currentPathSnapshot: NetworkPathSnapshot {
+        snapshotLock.lock()
+        defer { snapshotLock.unlock() }
+        return pathSnapshot
+    }
+
     var isMetered: Bool {
         if Self.simulatesMeteredNetwork {
             return true
@@ -145,6 +188,7 @@ final class NetworkCostMonitor: NetworkCostProviding {
     // has already been classified, instead of assuming Wi-Fi.
     private init() {
         monitor.pathUpdateHandler = { [weak self] path in
+            self?.remember(path)
             let metered = Self.isMetered(
                 isExpensive: path.isExpensive,
                 isConstrained: path.isConstrained
@@ -154,6 +198,22 @@ final class NetworkCostMonitor: NetworkCostProviding {
             }
         }
         monitor.start(queue: queue)
+    }
+
+    // Keeps the latest radio mix for the LFS log. The metered subject
+    // still hops to the main thread for the UI.
+    private func remember(_ path: NWPath) {
+        let snapshot = NetworkPathSnapshot(
+            isSatisfied: path.status == .satisfied,
+            usesCellular: path.usesInterfaceType(.cellular),
+            usesWifi: path.usesInterfaceType(.wifi),
+            usesWired: path.usesInterfaceType(.wiredEthernet),
+            isExpensive: path.isExpensive,
+            isConstrained: path.isConstrained
+        )
+        snapshotLock.lock()
+        pathSnapshot = snapshot
+        snapshotLock.unlock()
     }
 
     // The simulator has no cellular interface, so a debug launch argument

@@ -295,7 +295,7 @@ struct LFSDownloadLogTests {
 
         let output = try await captureStdout {
             try await LFSDownloadLog.$queue.withValue(
-                LFSDownloadQueueTrace(waitMs: 40, inflight: 3)
+                LFSDownloadQueueTrace(waitMs: 40, inflight: 3, priority: 4)
             ) {
                 let data = try await client.downloadData(
                     oid: oid,

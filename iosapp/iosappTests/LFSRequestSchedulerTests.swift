@@ -204,6 +204,7 @@ struct LFSRequestSchedulerTests {
         let ran = try await scheduler.run(priority: .timelinePage, key: "solo") {
             #expect(LFSDownloadLog.queue?.waitMs == 0)
             #expect(LFSDownloadLog.queue?.inflight == 1)
+            #expect(LFSDownloadLog.queue?.priority == ImageLoadPriority.timelinePage.rawValue)
             return true
         }
         #expect(ran)
@@ -228,6 +229,10 @@ struct LFSRequestSchedulerTests {
             try await scheduler.run(priority: .fullscreenCurrent, key: "queued") {
                 #expect(LFSDownloadLog.queue?.waitMs ?? 0 > 0)
                 #expect(LFSDownloadLog.queue?.inflight == 1)
+                #expect(
+                    LFSDownloadLog.queue?.priority
+                        == ImageLoadPriority.fullscreenCurrent.rawValue
+                )
                 return 2
             }
         }

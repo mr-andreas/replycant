@@ -61,4 +61,67 @@ struct NetworkCostMonitorTests {
         #expect(NetworkCostMonitor.outcomeAfterGrace(.waitForSatisfiedPath) ==
             .wiFiNotConnected)
     }
+
+    // Averages group by radio. A path that lists both is the cell radio's
+    // transfer, and a path that is not up yet is not wifi just because an
+    // interface flag is still set.
+    @Test func connectionKindPrefersCellularAndIgnoresAnUnsatisfiedPath() {
+        #expect(NetworkCostMonitor.connectionKind(for: NetworkPathSnapshot(
+            isSatisfied: true,
+            usesCellular: true,
+            usesWifi: true,
+            usesWired: false,
+            isExpensive: true,
+            isConstrained: false
+        )) == "cellular")
+        #expect(NetworkCostMonitor.connectionKind(for: NetworkPathSnapshot(
+            isSatisfied: true,
+            usesCellular: false,
+            usesWifi: true,
+            usesWired: false,
+            isExpensive: false,
+            isConstrained: false
+        )) == "wifi")
+        #expect(NetworkCostMonitor.connectionKind(for: NetworkPathSnapshot(
+            isSatisfied: false,
+            usesCellular: false,
+            usesWifi: true,
+            usesWired: false,
+            isExpensive: false,
+            isConstrained: false
+        )) == "unknown")
+    }
+
+    // Hotspot and Low Data Mode are often still wifi. The kind stays wifi
+    // so those flags can be filtered on their own.
+    @Test func connectionKindIgnoresExpensiveAndConstrained() {
+        let snapshot = NetworkPathSnapshot(
+            isSatisfied: true,
+            usesCellular: false,
+            usesWifi: true,
+            usesWired: false,
+            isExpensive: true,
+            isConstrained: true
+        )
+        #expect(NetworkCostMonitor.connectionKind(for: snapshot) == "wifi")
+    }
+
+    @Test func connectionKindNamesWiredAndAnythingElse() {
+        #expect(NetworkCostMonitor.connectionKind(for: NetworkPathSnapshot(
+            isSatisfied: true,
+            usesCellular: false,
+            usesWifi: false,
+            usesWired: true,
+            isExpensive: false,
+            isConstrained: false
+        )) == "wired")
+        #expect(NetworkCostMonitor.connectionKind(for: NetworkPathSnapshot(
+            isSatisfied: true,
+            usesCellular: false,
+            usesWifi: false,
+            usesWired: false,
+            isExpensive: false,
+            isConstrained: false
+        )) == "other")
+    }
 }

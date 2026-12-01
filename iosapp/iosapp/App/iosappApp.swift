@@ -18,6 +18,10 @@ struct iosappApp: App {
         // Installed before the preview return so git and identity lines
         // from later launch work are in the file Settings can share.
         diagnosticLogSink = { ApplicationLog.append($0) }
+        // The sink only, so launch does not open the log database.
+        // The first LFS call writes, including one that happens before
+        // the rest of this init finishes.
+        LFSRequestLog.install()
 
         // Canvas hosts the real app process; skip launch I/O so #Preview
         // does not clone the library or trip libgit2/keychain setup.

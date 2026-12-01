@@ -4,13 +4,17 @@ import Security
 
 /// Queueing facts from `LFSRequestScheduler` so one download log line
 /// can tell a slow transfer from time spent waiting for a slot.
+/// `priority` is the scheduler's raw value so a later average can
+/// separate a photo on screen from cache warming.
 public struct LFSDownloadQueueTrace: Sendable {
     public var waitMs: Int
     public var inflight: Int
+    public var priority: Int
 
-    public init(waitMs: Int, inflight: Int) {
+    public init(waitMs: Int, inflight: Int, priority: Int) {
         self.waitMs = waitMs
         self.inflight = inflight
+        self.priority = priority
     }
 }
 
@@ -384,28 +388,47 @@ public final class GitLFS: NSObject {
         }
 
         let session = try await currentSession()
+        let started = DispatchTime.now()
         let serverReachability = reachability
-        let response = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<HTTPURLResponse, Swift.Error>) in
-            delegate.completion = { error, response in
-                Self.noteServerOutcome(serverReachability, error: error, response: response)
-                if let error {
-                    continuation.resume(throwing: ServerReachability.presented(error))
-                    return
+        let (response, transportError): (HTTPURLResponse?, Error?) =
+            await withCheckedContinuation { continuation in
+                delegate.gate.setWaiter { _, response, error in
+                    Self.noteServerOutcome(
+                        serverReachability,
+                        error: error,
+                        response: response
+                    )
+                    continuation.resume(
+                        returning: (response as? HTTPURLResponse, error)
+                    )
                 }
-                guard let response else {
-                    continuation.resume(throwing: LFSError.networkError("Invalid response type"))
-                    return
-                }
-                continuation.resume(returning: response)
+
+                let task = session.uploadTask(withStreamedRequest: request)
+                task.delegate = delegate
+                uploadTask = task
+                self.trackUpload(task)
+                task.resume()
             }
 
-            let task = session.uploadTask(withStreamedRequest: request)
-            task.delegate = delegate
-            uploadTask = task
-            self.trackUpload(task)
-            task.resume()
+        recordRequest(
+            operation: "upload",
+            url: uploadURL,
+            oid: oid,
+            objectBytes: size,
+            transferredBytes: response == nil ? 0 : size,
+            totalMs: Self.elapsedMs(since: started),
+            httpStatus: response?.statusCode,
+            transportError: transportError,
+            ttfbMs: delegate.gate.ttfbMs,
+            networkProtocol: delegate.gate.networkProtocolName,
+            reusedConnection: delegate.gate.isReusedConnection
+        )
+        if let transportError {
+            throw ServerReachability.presented(transportError)
         }
-
+        guard let response else {
+            throw LFSError.networkError("Invalid response type")
+        }
         guard (200...299).contains(response.statusCode) else {
             throw LFSError.uploadFailed("Upload failed with status code: \(response.statusCode)")
         }
@@ -477,23 +500,41 @@ public final class GitLFS: NSObject {
         }
         
         let session = try await currentSession()
+        let started = DispatchTime.now()
         let serverReachability = reachability
-        let (_, response): (Data, URLResponse?) = try await withCheckedThrowingContinuation { continuation in
-            let task = session.uploadTask(with: request, from: data) { data, response, error in
-                Self.noteServerOutcome(serverReachability, error: error, response: response)
-                if let error = error {
-                    continuation.resume(throwing: ServerReachability.presented(error))
-                } else {
-                    continuation.resume(returning: (data ?? Data(), response))
+        let (response, transportError): (URLResponse?, Error?) =
+            await withCheckedContinuation { continuation in
+                delegate.gate.setWaiter { _, response, error in
+                    continuation.resume(returning: (response, error))
                 }
+                let task = session.uploadTask(with: request, from: data) { data, response, error in
+                    Self.noteServerOutcome(serverReachability, error: error, response: response)
+                    delegate.gate.complete(data: data, response: response, error: error)
+                }
+                task.delegate = delegate
+                uploadTask = task
+                self.trackUpload(task)
+                task.resume()
             }
-            task.delegate = delegate
-            uploadTask = task
-            self.trackUpload(task)
-            task.resume()
+
+        let httpResponse = response as? HTTPURLResponse
+        recordRequest(
+            operation: "upload",
+            url: uploadURL,
+            oid: oid,
+            objectBytes: size,
+            transferredBytes: httpResponse == nil ? 0 : size,
+            totalMs: Self.elapsedMs(since: started),
+            httpStatus: httpResponse?.statusCode,
+            transportError: transportError,
+            ttfbMs: delegate.gate.ttfbMs,
+            networkProtocol: delegate.gate.networkProtocolName,
+            reusedConnection: delegate.gate.isReusedConnection
+        )
+        if let transportError {
+            throw ServerReachability.presented(transportError)
         }
-        
-        guard let httpResponse = response as? HTTPURLResponse else {
+        guard let httpResponse else {
             print("LFS: Invalid response type")
             throw LFSError.networkError("Invalid response type")
         }
@@ -511,6 +552,8 @@ public final class GitLFS: NSObject {
     // configuration so mocked transports are honored. Emits a single
     // compact log line on success with transfer timing, throughput,
     // and any scheduler wait so a slow body can be told from a queue.
+    // The same timing is handed to the request recorder, including
+    // failures, so an average can drop them later.
     @available(iOS 13.0, macOS 10.15, *)
     public func downloadData(oid: String, size: Int64, progressHandler: ((Int64, Int64) -> Void)? = nil) async throws -> Data {
         let downloadInfo = try await requestBatchDownload(oid: oid, size: size)
@@ -562,8 +605,10 @@ public final class GitLFS: NSObject {
         let requestStart = DispatchTime.now()
         let serverReachability = reachability
 
-        let (data, response): (Data, URLResponse?) =
-            try await withCheckedThrowingContinuation { continuation in
+        let data: Data
+        let response: URLResponse?
+        do {
+            (data, response) = try await withCheckedThrowingContinuation { continuation in
                 delegate.whenFinished(continuation)
                 let task = session.dataTask(with: request) {
                     data, response, error in
@@ -577,13 +622,43 @@ public final class GitLFS: NSObject {
                 task.delegate = delegate
                 task.resume()
             }
+        } catch {
+            recordRequest(
+                operation: "download",
+                url: downloadURL,
+                oid: oid,
+                objectBytes: size,
+                transferredBytes: 0,
+                totalMs: Self.elapsedMs(since: requestStart),
+                httpStatus: nil,
+                transportError: delegate.transportError ?? error,
+                ttfbMs: delegate.ttfbMs,
+                networkProtocol: delegate.networkProtocolName,
+                reusedConnection: delegate.isReusedConnection
+            )
+            throw error
+        }
 
         let totalMs = Int(
             (DispatchTime.now().uptimeNanoseconds
                 - requestStart.uptimeNanoseconds) / 1_000_000
         )
+        let httpResponse = response as? HTTPURLResponse
+        recordRequest(
+            operation: "download",
+            url: downloadURL,
+            oid: oid,
+            objectBytes: size,
+            transferredBytes: Int64(data.count),
+            totalMs: totalMs,
+            httpStatus: httpResponse?.statusCode,
+            transportError: nil,
+            ttfbMs: delegate.ttfbMs,
+            networkProtocol: delegate.networkProtocolName,
+            reusedConnection: delegate.isReusedConnection
+        )
 
-        guard let httpResponse = response as? HTTPURLResponse else {
+        guard let httpResponse else {
             print("LFS: Download failed oid=\(oid)"
                 + " error=\"Invalid response type\"")
             throw LFSError.networkError("Invalid response type")
@@ -669,25 +744,25 @@ public final class GitLFS: NSObject {
         let encoder = JSONEncoder()
         request.httpBody = try encoder.encode(batchRequest)
 
-        let session = try await currentSession()
-        let serverReachability = reachability
-        let (data, response): (Data, URLResponse?) =
-            try await withCheckedThrowingContinuation { continuation in
-                let task = session.dataTask(with: request) {
-                    data, response, error in
-                    Self.noteServerOutcome(serverReachability, error: error, response: response)
-                    if let error = error {
-                        continuation.resume(throwing: ServerReachability.presented(error))
-                    } else {
-                        continuation.resume(
-                            returning: (data ?? Data(), response)
-                        )
-                    }
-                }
-                task.resume()
-            }
+        let exchange = try await performExchange(request)
+        recordRequest(
+            operation: "batch-download",
+            url: batchURL,
+            oid: oid,
+            objectBytes: size,
+            transferredBytes: Int64(exchange.data.count),
+            totalMs: exchange.totalMs,
+            httpStatus: exchange.http?.statusCode,
+            transportError: exchange.transportError,
+            ttfbMs: exchange.ttfbMs,
+            networkProtocol: exchange.networkProtocol,
+            reusedConnection: exchange.reusedConnection
+        )
+        if let error = exchange.transportError {
+            throw ServerReachability.presented(error)
+        }
 
-        guard let httpResponse = response as? HTTPURLResponse else {
+        guard let httpResponse = exchange.http else {
             print("LFS: Batch download failed oid=\(oid)"
                 + " error=\"Invalid response type\"")
             throw LFSError.networkError("Invalid response type")
@@ -695,7 +770,7 @@ public final class GitLFS: NSObject {
 
         guard (200...299).contains(httpResponse.statusCode) else {
             let errorMessage =
-                String(data: data, encoding: .utf8) ?? "Unknown error"
+                String(data: exchange.data, encoding: .utf8) ?? "Unknown error"
             print("LFS: Batch download failed oid=\(oid)"
                 + " status=\(httpResponse.statusCode)"
                 + " error=\"\(errorMessage)\"")
@@ -706,7 +781,7 @@ public final class GitLFS: NSObject {
 
         let decoder = JSONDecoder()
         let batchResponse = try decoder.decode(
-            LFSBatchResponse.self, from: data
+            LFSBatchResponse.self, from: exchange.data
         )
 
         guard let object = batchResponse.objects.first else {
@@ -753,34 +828,38 @@ public final class GitLFS: NSObject {
         request.httpBody = try encoder.encode(batchRequest)
         
         print("LFS: Sending batch request...")
-        let session = try await currentSession()
-        let serverReachability = reachability
-        let (data, response): (Data, URLResponse?) = try await withCheckedThrowingContinuation { continuation in
-            let task = session.dataTask(with: request) { data, response, error in
-                Self.noteServerOutcome(serverReachability, error: error, response: response)
-                if let error = error {
-                    continuation.resume(throwing: ServerReachability.presented(error))
-                } else {
-                    continuation.resume(returning: (data ?? Data(), response))
-                }
-            }
-            task.resume()
+        let exchange = try await performExchange(request)
+        recordRequest(
+            operation: "batch-upload",
+            url: batchURL,
+            oid: oid,
+            objectBytes: size,
+            transferredBytes: Int64(exchange.data.count),
+            totalMs: exchange.totalMs,
+            httpStatus: exchange.http?.statusCode,
+            transportError: exchange.transportError,
+            ttfbMs: exchange.ttfbMs,
+            networkProtocol: exchange.networkProtocol,
+            reusedConnection: exchange.reusedConnection
+        )
+        if let error = exchange.transportError {
+            throw ServerReachability.presented(error)
         }
-        
-        guard let httpResponse = response as? HTTPURLResponse else {
+
+        guard let httpResponse = exchange.http else {
             print("LFS: Invalid response type from batch request")
             throw LFSError.networkError("Invalid response type")
         }
         
         print("LFS: Batch response status: \(httpResponse.statusCode)")
         guard (200...299).contains(httpResponse.statusCode) else {
-            let errorMessage = String(data: data, encoding: .utf8) ?? "Unknown error"
+            let errorMessage = String(data: exchange.data, encoding: .utf8) ?? "Unknown error"
             print("LFS: Batch request failed: \(errorMessage)")
             throw LFSError.serverError(httpResponse.statusCode, errorMessage)
         }
         
         let decoder = JSONDecoder()
-        let batchResponse = try decoder.decode(LFSBatchResponse.self, from: data)
+        let batchResponse = try decoder.decode(LFSBatchResponse.self, from: exchange.data)
         
         guard let object = batchResponse.objects.first else {
             print("LFS: No objects in batch response")
@@ -789,6 +868,89 @@ public final class GitLFS: NSObject {
         
         print("LFS: Batch request successful")
         return object
+    }
+
+    /// Runs one data task and waits for task metrics before returning.
+    /// Batch calls need the same TTFB and protocol the object GET
+    /// already keeps, and those metrics arrive after the body.
+    private func performExchange(_ request: URLRequest) async throws -> LFSExchange {
+        let session = try await currentSession()
+        let gate = LFSMetricsGate()
+        let delegate = ExchangeDelegate(
+            gate: gate,
+            clientIdentity: clientIdentity,
+            pinnedCA: pinnedCA
+        )
+        let started = DispatchTime.now()
+        let serverReachability = reachability
+        let (data, response, error): (Data, URLResponse?, Error?) =
+            await withCheckedContinuation { continuation in
+                gate.setWaiter { data, response, error in
+                    continuation.resume(returning: (data, response, error))
+                }
+                let task = session.dataTask(with: request) { data, response, error in
+                    Self.noteServerOutcome(
+                        serverReachability,
+                        error: error,
+                        response: response
+                    )
+                    gate.complete(data: data, response: response, error: error)
+                }
+                task.delegate = delegate
+                task.resume()
+            }
+        return LFSExchange(
+            data: data,
+            http: response as? HTTPURLResponse,
+            transportError: error,
+            ttfbMs: gate.ttfbMs,
+            networkProtocol: gate.networkProtocolName,
+            reusedConnection: gate.isReusedConnection,
+            totalMs: Self.elapsedMs(since: started)
+        )
+    }
+
+    /// Writes one finished call when a sink is installed. Cancels are
+    /// dropped inside the sample builder. Queue facts come from the
+    /// scheduler task-local, which is absent for a direct call. The
+    /// server is the origin of this call, not the path or the signature.
+    private func recordRequest(
+        operation: String,
+        url: URL,
+        oid: String,
+        objectBytes: Int64,
+        transferredBytes: Int64,
+        totalMs: Int,
+        httpStatus: Int?,
+        transportError: Error?,
+        ttfbMs: Int?,
+        networkProtocol: String?,
+        reusedConnection: Bool?
+    ) {
+        guard let sample = LFSRequestSample.completed(
+            operation: operation,
+            server: LFSRequestSample.serverOrigin(of: url),
+            oid: oid,
+            objectBytes: objectBytes,
+            transferredBytes: transferredBytes,
+            totalMs: totalMs,
+            httpStatus: httpStatus,
+            transportError: transportError,
+            ttfbMs: ttfbMs,
+            networkProtocol: networkProtocol,
+            reusedConnection: reusedConnection,
+            queue: LFSDownloadLog.queue
+        ) else { return }
+        LFSRequestRecording.record(sample)
+    }
+
+    /// Wall time for one HTTP call, in milliseconds. Shared so the
+    /// console line and the table measure the same interval.
+    private static func elapsedMs(since start: DispatchTime) -> Int {
+        Int(
+            (DispatchTime.now().uptimeNanoseconds
+                - start.uptimeNanoseconds) / 1_000_000
+        )
     }
 
     /// Tells the connection banner what this transfer learned.
@@ -811,13 +973,109 @@ public final class GitLFS: NSObject {
     }
 }
 
+/// One data-task result plus the metrics the log row needs. The
+/// transport error stays raw so the table can store the URL code
+/// after the caller rewrites it for the banner.
+private struct LFSExchange {
+    var data: Data
+    var http: HTTPURLResponse?
+    var transportError: Error?
+    var ttfbMs: Int?
+    var networkProtocol: String?
+    var reusedConnection: Bool?
+    var totalMs: Int
+}
+
+/// Waits until both the body and the task metrics have arrived.
+/// Metrics usually land after the completion handler, and a row
+/// written earlier would miss TTFB, protocol, and reuse.
+private final class LFSMetricsGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var metricsReady = false
+    private var result: (Data, URLResponse?, Error?)?
+    private var waiter: ((Data, URLResponse?, Error?) -> Void)?
+    private(set) var ttfbMs: Int?
+    private(set) var networkProtocolName: String?
+    private(set) var isReusedConnection: Bool?
+
+    /// Resumes the caller once the body and the metrics are both in.
+    /// Set this before the task starts so a synchronous protocol
+    /// cannot finish first.
+    func setWaiter(_ waiter: @escaping (Data, URLResponse?, Error?) -> Void) {
+        lock.lock()
+        self.waiter = waiter
+        let fire = takeLocked()
+        lock.unlock()
+        fire?()
+    }
+
+    /// Stores the body outcome. A second call is ignored so a task
+    /// that reports completion twice cannot resume twice.
+    func complete(data: Data?, response: URLResponse?, error: Error?) {
+        lock.lock()
+        if result == nil {
+            result = (data ?? Data(), response, error)
+        }
+        let fire = takeLocked()
+        lock.unlock()
+        fire?()
+    }
+
+    /// Records TTFB from the last transaction and unblocks the waiter
+    /// if the body is already done.
+    func collect(_ metrics: URLSessionTaskMetrics) {
+        lock.lock()
+        if let tx = metrics.transactionMetrics.last {
+            if let reqStart = tx.requestStartDate,
+               let respStart = tx.responseStartDate {
+                ttfbMs = Int(respStart.timeIntervalSince(reqStart) * 1000)
+            }
+            networkProtocolName = tx.networkProtocolName
+            isReusedConnection = tx.isReusedConnection
+        }
+        metricsReady = true
+        let fire = takeLocked()
+        lock.unlock()
+        fire?()
+    }
+
+    /// The waiter runs outside the lock so it can resume a
+    /// continuation without re-entering the gate.
+    private func takeLocked() -> (() -> Void)? {
+        guard metricsReady, let result, let waiter else { return nil }
+        self.waiter = nil
+        return { waiter(result.0, result.1, result.2) }
+    }
+}
+
+/// Task delegate for a batch call. Auth stays on the session delegate;
+/// this only exists so task metrics are not dropped.
+private final class ExchangeDelegate: MTLSURLSessionAuthDelegate, URLSessionTaskDelegate {
+    let gate: LFSMetricsGate
+
+    /// Keeps the gate that the batch call waits on. The identity is
+    /// here so a task-level challenge can still present the device cert.
+    init(gate: LFSMetricsGate, clientIdentity: SecIdentity?, pinnedCA: SecCertificate?) {
+        self.gate = gate
+        super.init(clientIdentity: clientIdentity, pinnedCA: pinnedCA)
+    }
+
+    /// Unblocks the batch call once TTFB and protocol are known.
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didFinishCollecting metrics: URLSessionTaskMetrics
+    ) {
+        gate.collect(metrics)
+    }
+}
+
 // Bridges streamed URLSession uploads to deterministic body stream creation and progress/completion callbacks.
 private final class StreamUploadDelegate: MTLSURLSessionAuthDelegate, URLSessionTaskDelegate, URLSessionDataDelegate {
+    let gate = LFSMetricsGate()
     private let progressHandler: ((Int64, Int64) -> Void)?
     private let bodyStreamFactory: () throws -> InputStream
-    private var completed = false
     private var streamFactoryError: Swift.Error?
-    var completion: ((Swift.Error?, HTTPURLResponse?) -> Void)?
 
     // Stores callbacks used by upload tasks that provide their request body via URLSession's streamed request API.
     init(
@@ -848,22 +1106,33 @@ private final class StreamUploadDelegate: MTLSURLSessionAuthDelegate, URLSession
         completionHandler(.allow)
     }
 
+    /// Holds the streamed upload until metrics arrive, so its row has
+    /// the same TTFB fields as a buffered upload.
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didFinishCollecting metrics: URLSessionTaskMetrics
+    ) {
+        gate.collect(metrics)
+    }
+
+    /// Finishes the streamed upload. A body-stream failure is reported
+    /// as the transport error so the log can tell it from an HTTP status.
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Swift.Error)?) {
-        guard !completed else { return }
-        completed = true
         if let error {
-            completion?(error, task.response as? HTTPURLResponse)
+            gate.complete(data: nil, response: task.response, error: error)
             return
         }
         if let streamFactoryError {
-            completion?(streamFactoryError, task.response as? HTTPURLResponse)
+            gate.complete(data: nil, response: task.response, error: streamFactoryError)
             return
         }
-        completion?(nil, task.response as? HTTPURLResponse)
+        gate.complete(data: nil, response: task.response, error: nil)
     }
 }
 
 private class UploadDelegate: MTLSURLSessionAuthDelegate, URLSessionTaskDelegate {
+    let gate = LFSMetricsGate()
     private let progressHandler: ((Int64, Int64) -> Void)?
     
     init(progressHandler: ((Int64, Int64) -> Void)?, clientIdentity: SecIdentity?, pinnedCA: SecCertificate?) {
@@ -873,6 +1142,16 @@ private class UploadDelegate: MTLSURLSessionAuthDelegate, URLSessionTaskDelegate
     
     func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
         progressHandler?(totalBytesSent, totalBytesExpectedToSend)
+    }
+
+    /// Holds the buffered upload until metrics arrive, matching the
+    /// object download, so TTFB is not missing from upload rows.
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didFinishCollecting metrics: URLSessionTaskMetrics
+    ) {
+        gate.collect(metrics)
     }
 }
 
@@ -887,6 +1166,9 @@ private class DownloadDelegate: MTLSURLSessionAuthDelegate, URLSessionTaskDelega
     private var pending: CheckedContinuation<(Data, URLResponse?), Error>?
     private var taskResult: Result<(Data, URLResponse?), Error>?
     private var didCollectMetrics = false
+    /// The URLSession error before the banner rewrites it, so the log
+    /// can store a stable code.
+    private(set) var transportError: Error?
     private(set) var ttfbMs: Int?
     private(set) var networkProtocolName: String?
     private(set) var isReusedConnection: Bool?
@@ -905,8 +1187,11 @@ private class DownloadDelegate: MTLSURLSessionAuthDelegate, URLSessionTaskDelega
         lock.unlock()
     }
 
+    /// Keeps the raw transport error for the log, then finishes once
+    /// metrics have arrived. The thrown error is the banner's version.
     func completeTask(data: Data?, response: URLResponse?, error: Error?) {
         lock.lock()
+        transportError = error
         if let error {
             taskResult = .failure(error)
         } else {
