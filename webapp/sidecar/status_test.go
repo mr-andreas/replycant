@@ -136,6 +136,24 @@ func TestStatusCarriesHealthWarnings(t *testing.T) {
 	}
 }
 
+// A userspace node cannot read the host's resolvers. Tailscale records that
+// during startup, when a saved netmap is applied before DNS has been turned
+// off, and never clears it. The message is not a connection problem, and a
+// real warning such as an unreachable relay still has to be shown.
+func TestStatusDropsTheStuckOSDNSReadWarning(t *testing.T) {
+	status := runningStatus()
+	status.Health = []string{
+		"Tailscale failed to fetch the DNS configuration of your device: getting OS base config is not supported",
+		"getting OS base config is not supported",
+		"DERP region fra is unreachable",
+	}
+
+	event := newStatusEvent(status, nil)
+	if len(event.Health) != 1 || event.Health[0] != "DERP region fra is unreachable" {
+		t.Errorf("health = %v", event.Health)
+	}
+}
+
 // A failed status query is itself the status: the node is not answering. It
 // must be reported rather than dropped, or the panel would freeze on the last
 // good reading and claim everything is fine.

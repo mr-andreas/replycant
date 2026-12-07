@@ -231,6 +231,25 @@ struct TailnetStatusReportTests {
         ])
     }
 
+    // A userspace node cannot read the phone's resolvers. Tailscale records
+    // that during startup, when a saved netmap is applied before DNS has
+    // been turned off, and never clears it. The message is not a connection
+    // problem, and a real warning still has to be shown.
+    @Test func dropsTheStuckOSDNSReadWarning() throws {
+        let json = Self.statusJSON(extra: """
+        ,
+          "Health": [
+            "Tailscale failed to fetch the DNS configuration of your device: getting OS base config is not supported",
+            "getting OS base config is not supported",
+            "DERP region fra is unreachable"
+          ]
+        """)
+
+        #expect(try TailnetStatusReport.decode(json).health == [
+            "DERP region fra is unreachable"
+        ])
+    }
+
     // The local API is reached over loopback and cannot be spoofed, but a
     // version change could still alter the payload, and that must fail loudly
     // rather than render as a disconnected tailnet.

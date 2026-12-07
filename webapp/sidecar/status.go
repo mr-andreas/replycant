@@ -92,7 +92,7 @@ func newStatusEvent(status *ipnstate.Status, queryErr error) statusEvent {
 	}
 
 	event.BackendState = status.BackendState
-	event.Health = status.Health
+	event.Health = withoutStuckDNSRead(status.Health)
 	for _, ip := range status.TailscaleIPs {
 		event.TailnetIPs = append(event.TailnetIPs, ip.String())
 	}
@@ -107,6 +107,26 @@ func newStatusEvent(status *ipnstate.Status, queryErr error) statusEvent {
 	}
 	event.ServerPath, event.ServerRelay = serverPath(status.Peer)
 	return event
+}
+
+// Drops the OS DNS read failure a userspace node always records.
+//
+// The node cannot read the host's resolvers. Tailscale notices that while
+// applying a saved netmap, before DNS has been turned off, and never clears
+// the warning. It does not mean this device lost the tailnet. Any other
+// warning is still shown.
+func withoutStuckDNSRead(health []string) []string {
+	if len(health) == 0 {
+		return nil
+	}
+	var kept []string
+	for _, warning := range health {
+		if strings.Contains(warning, "getting OS base config is not supported") {
+			continue
+		}
+		kept = append(kept, warning)
+	}
+	return kept
 }
 
 // Picks the gitd peer out of the map so the panel can show that hop

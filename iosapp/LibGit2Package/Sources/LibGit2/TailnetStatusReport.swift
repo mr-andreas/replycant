@@ -119,8 +119,18 @@ public struct TailnetStatusReport: Sendable, Equatable {
             gitdAddress: Self.endpoint(of: gitd),
             peers: peers.count,
             peersOnline: peers.values.filter { $0.Online == true }.count,
-            health: wire.Health ?? []
+            health: Self.withoutStuckDNSRead(wire.Health ?? [])
         )
+    }
+
+    /// Drops the OS DNS read failure a userspace node always records.
+    ///
+    /// The node cannot read the phone's resolvers. Tailscale notices that
+    /// while applying a saved netmap, before DNS has been turned off, and
+    /// never clears the warning. It does not mean this device lost the
+    /// tailnet. Any other warning is still shown.
+    private static func withoutStuckDNSRead(_ health: [String]) -> [String] {
+        health.filter { !$0.contains("getting OS base config is not supported") }
     }
 
     /// Names the path to gitd the way Settings does.

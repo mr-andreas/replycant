@@ -22,6 +22,8 @@
 
 ### Fixes
 
+- the connection status no longer shows "failed to fetch the DNS configuration" warnings
+
 #### iOS app
 
 - swiping up on a video shows its details

@@ -159,6 +159,21 @@ struct TailnetReloginTests {
         #expect(fields?["AuthKey"] as? String == "hskey-auth-minted")
     }
 
+    // The in-app node cannot read the phone's resolvers, so it must not
+    // accept DNS from headscale. The edit has to name only that preference:
+    // anything else sent along would overwrite the hostname, control URL or
+    // running flag tsnet just set.
+    @Test func dnsPrefsTurnOffControlDNSOnly() throws {
+        let encoded = try JSONEncoder().encode(TailnetManager.dnsPrefs)
+        let fields = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+        #expect(fields?["CorpDNS"] as? Bool == false)
+        #expect(fields?["CorpDNSSet"] as? Bool == true)
+        let otherSetFlags = fields?.filter { key, value in
+            key.hasSuffix("Set") && key != "CorpDNSSet" && (value as? Bool) == true
+        }
+        #expect(otherSetFlags?.isEmpty == true)
+    }
+
     // On a cold start from forgotten state the node waits in NeedsLogin inside
     // tailscale_up until something logs it in. The first time that is seen, a
     // key has to be minted, or the join never returns.

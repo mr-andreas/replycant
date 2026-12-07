@@ -357,6 +357,15 @@ public actor TailnetManager: TailnetNodeProviding {
         return node
     }
 
+    /// DNS settings this node refuses from headscale.
+    ///
+    /// The in-app node cannot read the phone's resolvers, and Tailscale
+    /// records that failure as health warnings on the connection page.
+    /// Peer names resolve from the netmap, so those resolvers are never
+    /// needed. tsnet turns this back on at every start, so it is applied
+    /// again on every launch.
+    static let dnsPrefs = Ipn.MaskedPrefs().corpDNS(false)
+
     /// Holds `up()` open where shutdown can close it.
     ///
     /// A wake that finds this join still running has to tear the node down
@@ -369,6 +378,19 @@ public actor TailnetManager: TailnetNodeProviding {
             if joining?.node === node {
                 joining = nil
             }
+        }
+        // A leftover warning is cosmetic. Failing the join here would leave
+        // the library unreachable over a prefs edit.
+        do {
+            _ = try await LocalAPIClient(localNode: node, logger: nil)
+                .editPrefs(mask: Self.dnsPrefs)
+        } catch is DecodingError {
+            // The node applies the edit, then TailscaleKit decodes the
+            // reply as Prefs. That decoder still requires
+            // AllowSingleHosts, which this tailscale no longer returns,
+            // so a successful edit throws. The preference is already off.
+        } catch {
+            logger?("tailnet: could not turn off control DNS: \(error)")
         }
         do {
             try await node.up()

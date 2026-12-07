@@ -21,6 +21,7 @@ import (
 
 	"github.com/mr-andreas/replycant/pkg/tailnetlogin"
 	"github.com/mr-andreas/replycant/pkg/tailnetshim"
+	"tailscale.com/ipn"
 	"tailscale.com/tsnet"
 )
 
@@ -123,6 +124,11 @@ func Start(ctx context.Context, config Config) (*Node, error) {
 		stopKeeping()
 		return nil, err
 	}
+	// A leftover warning is cosmetic. Failing the join here would take gitd
+	// and every device offline over a prefs edit.
+	if err := declineControlDNS(ctx, server); err != nil {
+		logf("tailnet: could not turn off control DNS: %v", err)
+	}
 
 	joinCtx, cancelJoin := context.WithTimeout(ctx, joinTimeout)
 	defer cancelJoin()
@@ -132,6 +138,28 @@ func Start(ctx context.Context, config Config) (*Node, error) {
 		return nil, fmt.Errorf("join the tailnet at %s as %q: %w", config.ControlURL, config.Hostname, err)
 	}
 	return &Node{Server: server, stopKeeping: stopKeeping}, nil
+}
+
+// Turns off DNS settings from the control plane.
+//
+// A userspace node has no DNS configurator, so accepting those settings makes
+// Tailscale try to read the host's resolvers and record the failure as health
+// warnings. Peer names resolve from the netmap, so the host resolvers are
+// never needed. tsnet resets this preference to on at every start, which is
+// why Start applies it on every launch, after the node has started and before
+// it is waited on.
+func declineControlDNS(ctx context.Context, server *tsnet.Server) error {
+	client, err := server.LocalClient()
+	if err != nil {
+		return fmt.Errorf("reach the tailnet node: %w", err)
+	}
+	// CorpDNS's zero value is false. Only the mask bit is set, so hostname,
+	// control URL and the rest of the prefs tsnet just wrote stay as they are.
+	_, err = client.EditPrefs(ctx, &ipn.MaskedPrefs{CorpDNSSet: true})
+	if err != nil {
+		return fmt.Errorf("turn off control DNS: %w", err)
+	}
+	return nil
 }
 
 // Describes a device: the desktop sidecar or the CLI agent. Devices reach the

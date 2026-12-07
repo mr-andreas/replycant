@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"tailscale.com/tsnet"
 )
 
 // Nothing listens here, so a join can only time out. That is enough to watch
@@ -105,6 +107,51 @@ func TestStartFailsAtOnceWhenNoKeyCanBeMinted(t *testing.T) {
 	}
 	if elapsed := time.Since(started); elapsed > 10*time.Second {
 		t.Errorf("a failed mint must not wait out the join, took %v", elapsed)
+	}
+}
+
+// A userspace node cannot read the host's resolvers. Accepting DNS from the
+// control plane makes Tailscale try, and record the failure as health
+// warnings. Turning that off must leave the hostname and control URL tsnet
+// just applied, because the join depends on both.
+func TestDeclineControlDNSTurnsOffCorpDNSOnly(t *testing.T) {
+	server := &tsnet.Server{
+		Dir:        t.TempDir(),
+		Hostname:   "laptop",
+		ControlURL: unreachableControlURL,
+		Logf:       func(string, ...any) {},
+	}
+	if err := server.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	t.Cleanup(func() { _ = server.Close() })
+
+	client, err := server.LocalClient()
+	if err != nil {
+		t.Fatalf("local client: %v", err)
+	}
+	before, err := client.GetPrefs(context.Background())
+	if err != nil {
+		t.Fatalf("read prefs: %v", err)
+	}
+	if !before.CorpDNS {
+		t.Fatal("a freshly started node accepts control DNS; the test cannot show it being turned off")
+	}
+
+	if err := declineControlDNS(context.Background(), server); err != nil {
+		t.Fatalf("decline control DNS: %v", err)
+	}
+
+	after, err := client.GetPrefs(context.Background())
+	if err != nil {
+		t.Fatalf("read prefs after: %v", err)
+	}
+	if after.CorpDNS {
+		t.Error("control DNS must be off")
+	}
+	if after.Hostname != before.Hostname || after.ControlURL != before.ControlURL {
+		t.Errorf("hostname or control URL changed from %q %q to %q %q",
+			before.Hostname, before.ControlURL, after.Hostname, after.ControlURL)
 	}
 }
 
